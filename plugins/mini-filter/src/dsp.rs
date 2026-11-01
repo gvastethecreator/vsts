@@ -49,15 +49,20 @@ pub fn svf_q(resonance: f32) -> f32 {
     0.707 * (1.0 + 16.0 * (resonance / 100.0).powf(1.6))
 }
 
-/// Ladder feedback: 0 to 3.85 (it self-oscillates at 4).
+/// Ladder feedback: 0 to 3.9, linear in Resonance (it self-oscillates at 4). Measured on the
+/// reference ladder in miniplay's host: its curves fit k = 3.9 x Resonance.
 pub fn ladder_k(resonance: f32) -> f32 {
-    3.85 * (resonance / 100.0).powf(1.3)
+    3.9 * resonance / 100.0
 }
 
-/// The ladder loses bass as k rises (passband 1 / (1 + k)); half of it, in dB, is given back.
+/// The ladder loses bass as k rises (passband 1 / (1 + k)); most of it is given back, as the
+/// reference does (about 2 dB lost at 90 %).
 fn ladder_makeup(k: f32) -> f32 {
-    (1.0 + k).sqrt()
+    (1.0 + k).powf(0.85)
 }
+
+/// The loop's tanh works on u / 3: clean at normal levels, it still bounds the resonance.
+const LOOP_HEADROOM: f32 = 3.0;
 
 /// LFO rate in Hz, from the knob or the synced note at the host tempo.
 pub fn lfo_hz(p: &[f32], tempo: f32) -> f32 {
@@ -192,7 +197,7 @@ impl Ladder {
         let g4 = big_g * big_g * big_g * big_g;
         let mut u = (x - k * sum) / (1.0 + k * g4);
         if saturate {
-            u = u.tanh();
+            u = LOOP_HEADROOM * (u / LOOP_HEADROOM).tanh();
         }
         let mut y = [0.0f32; 4];
         let mut input = u;
@@ -421,8 +426,9 @@ mod tests {
     fn ladder_resonance_peaks_at_cutoff_and_thins_the_bass() {
         // Moog-style ladder: the peak sits on the cutoff and the passband falls as k rises.
         let at = |reso: f32, f: f32| measured_db(&params(&[(param::CUTOFF, 1000.0), (param::RESONANCE, reso)]), f, 48000.0);
+        // The reference loses about 2 dB of bass at 90 % resonance.
         let (bass_low, bass_high) = (at(0.0, 60.0), at(100.0, 60.0));
-        assert!(bass_high < bass_low - 3.0, "bass {bass_low:.1} -> {bass_high:.1}");
+        assert!((1.0..4.0).contains(&(bass_low - bass_high)), "bass {bass_low:.1} -> {bass_high:.1}");
         let peak = at(100.0, 1000.0);
         assert!(peak > bass_high + 15.0, "resonance peak {peak:.1} over bass {bass_high:.1}");
         assert!(peak > at(100.0, 800.0) && peak > at(100.0, 1250.0), "peak not at the cutoff");

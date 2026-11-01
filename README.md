@@ -38,8 +38,9 @@ EQ, saturation and chorus/flanger. Windows x64.
 ## Sound references
 
 Each plugin is modeled on a well-known class of effect (spec 54, "Reference sound"). We copy no
-code, samples or presets. With no reference units to A/B, each one is checked against published
-measurements, and the check is a unit test.
+code, samples or presets. Each one is checked against published measurements, and the check is a
+unit test. Where an installed kiloHearts effect matches the class, it was also measured
+read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and compared.
 
 ### mini reverb
 
@@ -93,9 +94,10 @@ measurements, and the check is a unit test.
 |---|---|---|
 | Analog response | A TPT filter is the bilinear transform of its analog circuit (Zavalishin, *The Art of VA Filter Design*) | measured sines match the analog response within 0.5 dB, every type and slope, at 44.1 and 96 kHz |
 | Slopes | 2, 4 and 8 poles: 12, 24 and 48 dB/oct | 12 and 24 within 1.5 dB at 8–16 × the cutoff; 48 is exactly twice the 24 dB drop |
-| Ladder resonance | The peak sits on the cutoff and the passband falls as feedback rises (Moog ladder, 1 / (1 + k)) | peak on the cutoff, over 15 dB above the bass, bass down more than 3 dB at full resonance (half of the loss is given back) |
+| Ladder resonance | The peak sits on the cutoff and the passband falls as feedback rises (Moog ladder, 1 / (1 + k)) | peak on the cutoff, over 15 dB above the bass; bass down 1 to 4 dB at full resonance, as the measured reference |
 | Under control at the top | Ladder saturation limits self-oscillation | full resonance plus 24 dB Drive on a full-scale square stays bounded |
 | No zipper noise | Cutoff moves are smooth | block-wise jumps between 300 Hz and 6 kHz give no sample step beyond the signal's own |
+| Against kHs Ladder Filter | Measured in miniplay's host (impulse response, 44.1 kHz, 1 kHz cutoff, read-only) | within 0.4 dB from 30 Hz to 10 kHz at 0, 50 and 90 % resonance (k = 3.9 × Resonance, makeup (1 + k)^0.85, loop tanh with 3× headroom) |
 | Auto-wah and synced sweeps | The envelope opens the filter; a synced LFO follows the tempo | a burst opens it by more than 3.5 octaves and the release brings it back; 1 bar at 120 BPM peaks every 2 s |
 
 ### mini compressor
@@ -138,6 +140,7 @@ measurements, and the check is a unit test.
 | Target | Published value | mini EQ |
 |---|---|---|
 | No cramping near Nyquist | A cookbook (bilinear) bell at 15 kHz, +12 dB, Q 1 misses the analog curve by 7.2 dB at 44.1 kHz | within 1.2 dB at 44.1 kHz and 0.3 dB at 96 kHz, boost and cut, 100 Hz–20 kHz; the peak is exact at both |
+| Against kHs Filter (Peak) | Measured in miniplay's host: +12 dB, Q 1 at 15 kHz, 44.1 kHz | kHs cramps (+1.1 dB at 20 kHz, analog +8.6); mini EQ gives +7.9 |
 | Analog shapes | Each band type follows its analog prototype | every type and slope within 0.4 dB at 48 kHz (stopbands only need depth); shelves reach their gain; cuts fall at 12, 24 and 48 dB/oct |
 | The curve is the sound | The drawn curve comes from the real coefficients | measured sines match the drawn curve within 0.15 dB at Scale 0, 100 and 200 % |
 | No clicks | Moving or switching a band is smooth | frequency jumps, on/off and type changes on a 300 Hz sine never bend the wave more than the sine itself does |

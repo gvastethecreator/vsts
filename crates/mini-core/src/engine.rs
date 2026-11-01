@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use mini_dsp::{db_to_gain, DenormalGuard, Smoother};
+use mini_dsp::{db_to_gain, DelayLine, DenormalGuard, Smoother};
 
 use crate::{Shared, Telemetry};
 
@@ -28,6 +28,9 @@ pub struct Engine<D: Dsp> {
     pub dsp: D,
     values: Vec<f32>,
     dry: [Vec<f32>; 2],
+    /// Dry signal delayed by the plugin's latency, so bypass stays in time.
+    dry_lines: [DelayLine; 2],
+    latency: usize,
     mono: Vec<f32>,
     bypass: Smoother,
     output: Smoother,
@@ -36,12 +39,15 @@ pub struct Engine<D: Dsp> {
 }
 
 impl<D: Dsp> Engine<D> {
-    pub fn new(shared: &Shared, sample_rate: f32, max_block: usize) -> Self {
+    pub fn new(shared: &Shared, sample_rate: f32, max_block: usize, latency: u32) -> Self {
         let max_block = max_block.max(1);
+        let latency = latency as usize;
         Self {
             dsp: D::new(sample_rate),
             values: vec![0.0; shared.defs.len()],
             dry: [vec![0.0; max_block], vec![0.0; max_block]],
+            dry_lines: [DelayLine::new(latency + 1), DelayLine::new(latency + 1)],
+            latency,
             mono: vec![0.0; max_block],
             bypass: Smoother::new(8.0, sample_rate, 0.0),
             output: Smoother::new(20.0, sample_rate, 1.0),
@@ -52,6 +58,9 @@ impl<D: Dsp> Engine<D> {
 
     pub fn reset(&mut self) {
         self.dsp.reset();
+        for line in &mut self.dry_lines {
+            line.clear();
+        }
         self.fresh = true;
     }
 
@@ -84,8 +93,12 @@ impl<D: Dsp> Engine<D> {
                     &mut self.mono[..n]
                 }
             };
-            self.dry[0][..n].copy_from_slice(l);
-            self.dry[1][..n].copy_from_slice(r);
+            for (c, x) in [&*l, &*r].into_iter().enumerate() {
+                for (d, &v) in self.dry[c][..n].iter_mut().zip(x) {
+                    self.dry_lines[c].push(v);
+                    *d = self.dry_lines[c].tap(self.latency);
+                }
+            }
             if feed {
                 telemetry.input[0].push(l);
                 telemetry.input[1].push(r);

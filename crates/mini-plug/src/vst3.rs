@@ -238,7 +238,7 @@ impl<P: Plugin> IComponentTrait for Component<P> {
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
         let main = lock(&self.main);
-        *lock(&self.engine) = (state != 0).then(|| Engine::new(&self.shared, main.sample_rate, main.max_block));
+        *lock(&self.engine) = (state != 0).then(|| Engine::new(&self.shared, main.sample_rate, main.max_block, P::latency(main.sample_rate)));
         kResultOk
     }
 
@@ -296,7 +296,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
     }
 
     unsafe fn getLatencySamples(&self) -> uint32 {
-        0
+        P::latency(lock(&self.main).sample_rate)
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {

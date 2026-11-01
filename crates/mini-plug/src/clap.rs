@@ -1,4 +1,4 @@
-//! CLAP wrapper. Extensions: audio ports (stereo or mono), params, state, tail, gui (win32).
+//! CLAP wrapper. Extensions: audio ports (stereo or mono), params, state, latency, tail, gui (win32).
 //!
 //! Float and toggle parameters travel as normalized values (0..1); choice parameters as their
 //! option index, so hosts show them as steps. Editor edits apply to the shared parameters at
@@ -19,6 +19,7 @@ use clap_sys::ext::audio_ports_config::*;
 use clap_sys::ext::gui::*;
 use clap_sys::ext::params::*;
 use clap_sys::ext::state::*;
+use clap_sys::ext::latency::*;
 use clap_sys::ext::tail::*;
 use clap_sys::factory::plugin_factory::*;
 use clap_sys::host::clap_host;
@@ -171,6 +172,7 @@ struct Instance<P: Plugin> {
     params: clap_plugin_params,
     state: clap_plugin_state,
     tail_ext: clap_plugin_tail,
+    latency_ext: clap_plugin_latency,
     gui: clap_plugin_gui,
 }
 
@@ -213,6 +215,7 @@ impl<P: Plugin> Instance<P> {
             },
             state: clap_plugin_state { save: Some(state_save::<P>), load: Some(state_load::<P>) },
             tail_ext: clap_plugin_tail { get: Some(tail_get::<P>) },
+            latency_ext: clap_plugin_latency { get: Some(latency_get::<P>) },
             gui: clap_plugin_gui {
                 is_api_supported: Some(gui_is_api_supported),
                 get_preferred_api: Some(gui_preferred_api),
@@ -331,7 +334,7 @@ unsafe extern "C" fn activate<P: Plugin>(plugin: *const clap_plugin, sample_rate
     let mut main = this.main();
     main.sample_rate = sample_rate as f32;
     this.shared.set_sample_rate(sample_rate as f32);
-    *this.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(Engine::new(&this.shared, main.sample_rate, max.max(1) as usize));
+    *this.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(Engine::new(&this.shared, main.sample_rate, max.max(1) as usize, P::latency(main.sample_rate)));
     this.tail.store(current_tail::<P>(&this.shared), Ordering::Relaxed);
     true
 }
@@ -410,6 +413,8 @@ unsafe extern "C" fn get_extension<P: Plugin>(plugin: *const clap_plugin, id: *c
         &this.state as *const _ as *const c_void
     } else if id == CLAP_EXT_TAIL {
         &this.tail_ext as *const _ as *const c_void
+    } else if id == CLAP_EXT_LATENCY {
+        &this.latency_ext as *const _ as *const c_void
     } else if id == CLAP_EXT_GUI {
         &this.gui as *const _ as *const c_void
     } else {
@@ -576,6 +581,12 @@ unsafe extern "C" fn state_load<P: Plugin>(plugin: *const clap_plugin, stream: *
     }
     Instance::<P>::from(plugin).shared.load_state(&String::from_utf8_lossy(&bytes));
     true
+}
+
+// ------------------------------------------------------------------ latency
+
+unsafe extern "C" fn latency_get<P: Plugin>(plugin: *const clap_plugin) -> u32 {
+    P::latency(Instance::<P>::from(plugin).shared.sample_rate())
 }
 
 // ------------------------------------------------------------------ tail

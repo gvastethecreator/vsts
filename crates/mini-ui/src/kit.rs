@@ -296,10 +296,12 @@ impl<'a> Kit<'a> {
         let mini = p.layout_no_wrap("mini".into(), bold(16.0), pal.accent);
         let w = mini.size().x;
         p.galley(pos2(rect.left(), cy - mini.size().y / 2.0), mini, pal.accent);
-        p.text(pos2(rect.left() + w + 4.0, cy), Align2::LEFT_CENTER, self.brand.name, bold(16.0), pal.ink);
+        let name = p.layout_no_wrap(self.brand.name.into(), bold(16.0), pal.ink);
+        let logo_end = rect.left() + w + 4.0 + name.size().x;
+        p.galley(pos2(rect.left() + w + 4.0, cy - name.size().y / 2.0), name, pal.ink);
 
         // Preset box: ◀ name • ▶, the name opens the list.
-        let x0 = rect.left() + 110.0;
+        let x0 = (rect.left() + 110.0).max(logo_end + 16.0);
         let preset = self.memory().preset;
         let pbox = Rect::from_min_size(pos2(x0, cy - 12.0), vec2(200.0, 24.0));
         self.pal.screen(&p, pbox);

@@ -57,6 +57,12 @@ pub trait Plugin: 'static {
         0
     }
 
+    /// Samples of latency. It must stay fixed for a sample rate: changing it would need a host
+    /// restart, so a plugin with variable lookahead reports its longest one.
+    fn latency(_sample_rate: f32) -> u32 {
+        0
+    }
+
     /// Draws the editor (usually `kit.layout(ui)`, a live view, groups and the side column).
     fn editor(view: &mut Self::View, kit: &Kit, ui: &mut egui::Ui);
 }

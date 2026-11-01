@@ -168,10 +168,9 @@ impl Dsp for Delay {
             let (wl, wr) = ((mid + side) * duck_gain, (mid - side) * duck_gain);
             wet_peak[0] = wet_peak[0].max(wl.abs());
             wet_peak[1] = wet_peak[1].max(wr.abs());
-            let angle = mix * std::f32::consts::FRAC_PI_2;
-            let (dry, wet) = (angle.cos(), angle.sin());
-            *l = x_l * dry + wl * wet;
-            *r = x_r * dry + wr * wet;
+            // Linear mix, like the rest of the family and the measured reference.
+            *l = x_l * (1.0 - mix) + wl * mix;
+            *r = x_r * (1.0 - mix) + wr * mix;
         }
         let t = ctx.telemetry;
         t.meters[0].set(in_peak);

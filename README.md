@@ -77,6 +77,7 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 | Wow and flutter | Tape echo units specify a few tenths of a percent | peak pitch deviation 0.2–0.8 % at 100 % Modulation |
 | No clicks when Time moves | The head glides (tape) instead of jumping | largest sample step on a 220 Hz sine stays below 0.08 during a 300→520 ms change |
 | Runaway is tamed | Saturation limits self-oscillation | 100 % feedback with Drive stays under full scale |
+| Against kHs Delay | Impulse response in miniplay's host (200 ms, 100 % wet) | same echo times; repeats fall by the feedback (kHs exactly 6.02 dB at 50 %; mini 6.6 dB on an impulse with the filters wide open, exact on midrange tones). kHs darkens only with negative Tone, mini by default (High Cut 6 kHz, tape style). Mix is linear like kHs: 50 % gives dry and wet at -6 dB |
 
 ### mini filter
 

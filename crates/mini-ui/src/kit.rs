@@ -50,8 +50,9 @@ pub struct Brand {
 #[derive(Clone, Copy)]
 pub enum Control {
     Knob(usize),
-    /// A time knob that shows its note parameter while the sync toggle is on.
-    Synced { time: usize, sync: usize, note: usize },
+    /// A time knob that shows its note parameter while the sync toggle is on. With `follow`
+    /// (link toggle, leader time, leader note) it locks to the leader while the link is on.
+    Synced { time: usize, sync: usize, note: usize, follow: Option<(usize, usize, usize)> },
     /// A segmented row for a short list.
     Steps(usize),
 }
@@ -427,6 +428,30 @@ impl<'a> Kit<'a> {
     /// A knob in `cell`: name above, value below (click it to type). Vertical drag (Shift for
     /// fine), wheel, arrow keys, double-click to reset.
     pub fn knob(&self, ui: &mut Ui, cell: Rect, index: usize) {
+        self.knob_as(ui, cell, index, None);
+    }
+
+    /// A knob that may be locked: it then shows `shown` (the value it follows), dimmed, and
+    /// ignores input.
+    pub fn knob_as(&self, ui: &mut Ui, cell: Rect, index: usize, locked: Option<usize>) {
+        if let Some(shown) = locked {
+            let def = &self.shared.defs[index];
+            let value = self.shared.params.get(shown);
+            let pal = self.pal;
+            let p = ui.painter();
+            let size = self.knob_size;
+            p.text(pos2(cell.center().x, cell.top() + 6.0), Align2::CENTER_CENTER, def.short, font(11.5), pal.faint);
+            let center = pos2(cell.center().x, cell.top() + 14.0 + size / 2.0);
+            let radius = size / 2.0;
+            p.circle_filled(center, radius - 5.0, alpha(pal.panel2, 0.6));
+            let start = 0.75 * PI;
+            let at = start + 1.5 * PI * value;
+            let arc: Vec<Pos2> = (0..=24).map(|i| center + vec2((start + (at - start) * i as f32 / 24.0).cos(), (start + (at - start) * i as f32 / 24.0).sin()) * (radius - 1.5)).collect();
+            p.add(Shape::line(arc, Stroke::new(2.5_f32, alpha(pal.accent, 0.4))));
+            p.text(pos2(center.x, center.y + radius + 9.0), Align2::CENTER_CENTER, self.shared.defs[shown].text(value), font(12.0), pal.faint);
+            ui.interact(Rect::from_center_size(center, vec2(size, size)), ui.id().with(("locked", index)), Sense::hover()).on_hover_text("Vinculado");
+            return;
+        }
         let def = &self.shared.defs[index];
         let size = self.knob_size;
         let pal = self.pal;
@@ -547,9 +572,13 @@ impl<'a> Kit<'a> {
         let pal = self.pal;
         let p = ui.painter().clone();
         pal.screen(&p, rect);
-        let w = rect.width() / options.len() as f32;
+        let weights: Vec<f32> = options.iter().map(|o| o.chars().count() as f32 + 3.0).collect();
+        let total: f32 = weights.iter().sum();
+        let mut left = rect.left();
         for (i, option) in options.iter().enumerate() {
-            let cell = Rect::from_min_size(pos2(rect.left() + w * i as f32, rect.top()), vec2(w, rect.height())).shrink(2.0);
+            let w = rect.width() * weights[i] / total;
+            let cell = Rect::from_min_size(pos2(left, rect.top()), vec2(w, rect.height())).shrink(2.0);
+            left += w;
             let r = ui.interact(cell, ui.id().with((def.key, i)), Sense::click());
             if r.clicked() && i != current {
                 self.set(index, def.to_normalized(i as f32));
@@ -585,6 +614,13 @@ impl<'a> Kit<'a> {
         22.0 + label.chars().count() as f32 * 6.2
     }
 
+    fn steps_width(&self, index: usize) -> f32 {
+        match self.shared.defs[index].kind {
+            Kind::Choice(options) => options.iter().map(|o| o.chars().count() as f32 * 6.2 + 14.0).sum::<f32>() + 12.0,
+            _ => STEPS_WIDTH,
+        }
+    }
+
     fn row_height(&self) -> f32 {
         22.0 + self.knob_height()
     }
@@ -594,7 +630,7 @@ impl<'a> Kit<'a> {
     }
 
     fn group_width(&self, g: &Group) -> f32 {
-        let controls: f32 = g.controls.iter().map(|c| if matches!(c, Control::Steps(_)) { STEPS_WIDTH } else { self.cell_width() }).sum();
+        let controls: f32 = g.controls.iter().map(|c| if let Control::Steps(i) = c { self.steps_width(*i) } else { self.cell_width() }).sum();
         let title = g.title.chars().count() as f32 * 7.0 + g.toggles.iter().map(|(_, l)| Self::led_width(l) + 6.0).sum::<f32>() + 8.0;
         controls.max(title)
     }
@@ -619,7 +655,6 @@ impl<'a> Kit<'a> {
     pub fn groups(&self, ui: &mut Ui, rect: Rect, groups: &[Group]) {
         let pal = self.pal;
         let cell_w = self.cell_width();
-        let steps_w = STEPS_WIDTH;
         let row_h = self.row_height();
         let rows = self.flow(groups, rect.width());
         let places = rows.iter().enumerate().flat_map(|(r, xs)| xs.iter().map(move |&x| (r, x)));
@@ -643,15 +678,18 @@ impl<'a> Kit<'a> {
                         self.knob(ui, Rect::from_min_size(pos2(cx, y + 22.0), vec2(cell_w, self.knob_height())), i);
                         cx += cell_w;
                     }
-                    Control::Synced { time, sync, note } => {
-                        let i = if self.on(sync) { note } else { time };
-                        self.knob(ui, Rect::from_min_size(pos2(cx, y + 22.0), vec2(cell_w, self.knob_height())), i);
+                    Control::Synced { time, sync, note, follow } => {
+                        let synced = self.on(sync);
+                        let i = if synced { note } else { time };
+                        let locked = follow.filter(|&(link, _, _)| self.on(link)).map(|(_, lt, ln)| if synced { ln } else { lt });
+                        self.knob_as(ui, Rect::from_min_size(pos2(cx, y + 22.0), vec2(cell_w, self.knob_height())), i, locked);
                         cx += cell_w;
                     }
                     Control::Steps(i) => {
-                        let r = Rect::from_min_size(pos2(cx, y + 22.0 + self.knob_height() / 2.0 - 12.0), vec2(steps_w - 12.0, 24.0));
+                        let w = self.steps_width(i);
+                        let r = Rect::from_min_size(pos2(cx, y + 22.0 + self.knob_height() / 2.0 - 12.0), vec2(w - 12.0, 24.0));
                         self.steps(ui, r, i);
-                        cx += steps_w;
+                        cx += w;
                     }
                 }
             }

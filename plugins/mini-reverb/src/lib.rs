@@ -96,7 +96,7 @@ impl Plugin for MiniReverb {
     fn editor(view: &mut View, kit: &Kit, ui: &mut egui::Ui) {
         use param::*;
         let groups = [
-            Group { title: "Espacio", controls: &[Control::Knob(SIZE), Control::Knob(DECAY), Control::Synced { time: PREDELAY, sync: PREDELAY_SYNC, note: PREDELAY_NOTE }, Control::Knob(DIFFUSION)], toggles: &[(PREDELAY_SYNC, "Sync")] },
+            Group { title: "Espacio", controls: &[Control::Knob(SIZE), Control::Knob(DECAY), Control::Synced { time: PREDELAY, sync: PREDELAY_SYNC, note: PREDELAY_NOTE, follow: None }, Control::Knob(DIFFUSION)], toggles: &[(PREDELAY_SYNC, "Sync")] },
             Group { title: "Tono", controls: &[Control::Knob(LOW_CUT), Control::Knob(HIGH_CUT), Control::Knob(DAMPING)], toggles: &[] },
             Group { title: "Estéreo y movimiento", controls: &[Control::Knob(WIDTH), Control::Knob(MOD_DEPTH), Control::Knob(MOD_RATE)], toggles: &[] },
             Group { title: "Dinámica", controls: &[Control::Knob(DUCKING)], toggles: &[(FREEZE, "Freeze")] },

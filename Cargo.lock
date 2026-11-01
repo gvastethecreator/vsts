@@ -837,6 +837,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mini-delay"
+version = "0.1.0"
+dependencies = [
+ "mini-dsp",
+ "mini-plug",
+]
+
+[[package]]
 name = "mini-dsp"
 version = "0.1.0"
 

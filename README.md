@@ -56,6 +56,26 @@ measurements, and the check is a unit test.
 | Dense, flutter-free onset | Normalized echo density reaches 1 (Gaussian) within ~100 ms (Abel and Huang) | under 100 ms at the defaults |
 | Spacious tail | Late interaural cross-correlation of good halls < 0.3 (Beranek) | \|IACC\| < 0.3 at Width 100 %; 1.0 at Width 0 % |
 
+### mini delay
+
+- Reference: a tape echo (repeats that get darker and dirtier, with a little wow) and a clean
+  modern stereo digital delay with ping-pong.
+- Algorithm: two cubic-interpolated delay lines; the feedback path runs a 12 dB/oct low cut, a
+  12 dB/oct high cut and a tanh saturator (Drive) on every repeat; the read head glides to a
+  new time like a tape speed change; Modulation adds a slow wow, a slower random drift and a
+  faint 6.5 Hz flutter. Normal, Ping-pong (mono in, repeats alternate) and Cross (stereo in,
+  sides swap on every repeat).
+- Measured against (tests in `plugins/mini-delay/src/dsp.rs`):
+
+| Target | Published value | mini delay |
+|---|---|---|
+| Echoes on the grid | Synced delay = note length at the host tempo | first echo within 1 sample; 1/8D = 375 ms at 120 BPM, 450 ms at 100 BPM |
+| Feedback is the repeat gain | Each repeat × Feedback | 1 kHz burst: repeat ratio within 0.02 of the setting |
+| Tape repeats darken | Each pass through the playback/record path loses highs | the share of energy above 6 kHz falls on every repeat |
+| Wow and flutter | Tape echo units specify a few tenths of a percent | peak pitch deviation 0.2–0.8 % at 100 % Modulation |
+| No clicks when Time moves | The head glides (tape) instead of jumping | largest sample step on a 220 Hz sine stays below 0.08 during a 300→520 ms change |
+| Runaway is tamed | Saturation limits self-oscillation | 100 % feedback with Drive stays under full scale |
+
 ## Notes
 
 Dependency licenses, checked before use:

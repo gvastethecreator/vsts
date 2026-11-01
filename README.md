@@ -57,6 +57,8 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 | Highs decay first | Concert halls (Beranek): RT 4 kHz ≈ 0.8–0.9 × mid; 8 kHz ≈ 0.5–0.7 × with air absorption | Damping 45 %: 4 kHz and 8 kHz fall inside both ranges |
 | Dense, flutter-free onset | Normalized echo density reaches 1 (Gaussian) within ~100 ms (Abel and Huang) | under 100 ms at the defaults |
 | Spacious tail | Late interaural cross-correlation of good halls < 0.3 (Beranek) | \|IACC\| < 0.3 at Width 100 %; 1.0 at Width 0 % |
+| Against kHs Reverb: level | Impulse response in miniplay's host, 100 % wet: wet energy -4.9, -3.0, -1.7 dB at 2, 4, 8 s | -4.9, -3.0, -1.7 dB (the wet level rises 1.6 dB per doubling of Decay, like a room); equal-power Mix like kHs |
+| Against kHs Reverb: color | kHs at its default Dampen: RT 4 kHz / 250 Hz = 0.55, dense after 270 ms | mini keeps the hall targets above (0.82 at Damping 45 %, dense within 100 ms); more Damping darkens it toward kHs |
 
 ### mini delay
 

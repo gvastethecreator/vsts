@@ -13,6 +13,8 @@ const LINE_MS: [f32; LINES] = [43.7, 51.1, 59.3, 67.9, 76.3, 85.1, 93.7, 103.9];
 /// Mean line length at full size, for the editor's decay model.
 pub const MEAN_LINE_MS: f32 = (43.7 + 51.1 + 59.3 + 67.9 + 76.3 + 85.1 + 93.7 + 103.9) / 8.0;
 /// Relative LFO rates per line (scaled so their mean is Mod Rate).
+/// Wet level against the input (+7.7 dB over the energy-normalized network).
+const WET_LEVEL: f32 = 2.427;
 const LFO_SPREAD: [f32; LINES] = [0.32, 0.55, 0.66, 0.89, 1.06, 1.24, 1.53, 1.75];
 const DIFFUSER_MS: [[f32; 4]; 2] = [[4.77, 3.59, 12.73, 9.31], [4.91, 3.37, 12.21, 9.83]];
 /// Longest pre-delay: 250 ms, or a synced quarter note down to 30 BPM.
@@ -188,9 +190,10 @@ impl Dsp for Reverb {
                         f.set(p[param::HIGH_CUT], rate);
                     }
                 }
-                // Keep the wet energy about level across decay times.
+                // Wet level measured on kHs Reverb in miniplay's host: about -5 dB of the input's
+                // energy at 2 s, rising 1.6 dB per doubling of Decay, like a real room.
                 let g = loop_gain(MEAN_LINE_MS * 0.001 * rate * size, decay, rate);
-                self.wet_gain = (1.0 - g * g).sqrt() * 0.32;
+                self.wet_gain = (1.0 - g * g).sqrt() * 0.32 * WET_LEVEL * (decay / 2.0).max(0.05).powf(0.2);
             }
             self.countdown -= 1;
 

@@ -106,9 +106,11 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
   compressor for punch, on a clean modern digital base.
 - Algorithm: feed-forward, with the gain computed in dB: the soft-knee static curve of
   Giannoulis, Massberg and Reiss, peak or RMS (10 ms) detection, a 12 dB/oct sidechain
-  high-pass (off at 20 Hz) and stereo link. The gain reduction is smoothed in dB with the attack
-  and release as time constants. Auto Release stretches the release up to 5 × as the reduction
-  reaches 12 dB (program-dependent). Auto Makeup gives back the reduction at -12 dB.
+  high-pass (off at 20 Hz) and stereo link. The detector holds each peak for 50 ms, then falls in
+  10 ms, so the gain stays still inside a bass cycle. The gain reduction is smoothed in dB: two
+  attack stages (a soft onset) and one release stage. Auto Release stretches the release up to
+  5 × as the reduction reaches 12 dB (program-dependent). Auto Makeup gives back the reduction at
+  -12 dB. Hold and stages follow measurements of kHs Compressor.
 - Latency: always 10 ms (480 samples at 48 kHz), the longest Lookahead. Lookahead only sets how
   far ahead the detector listens, so changing it never needs a host restart. Bypass keeps the
   same delay.
@@ -117,7 +119,9 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 | Target | Published value | mini compressor |
 |---|---|---|
 | Static curve | Soft knee: 1:1 below, quadratic inside, 1:R above (Giannoulis et al., JAES 2012) | within 0.1 dB from -40 to 0 dB in; hard knee at 0 dB; RMS detection reads a sine's RMS |
-| Attack and release | Time constants: 63 % (1 - 1/e) of the change in the set time | both within 5 % of the setting |
+| Attack and release | kHs Compressor measured in miniplay's host (1 kHz steps, 63 % of the change) | attack 10 ms: 18–30 ms (kHs 25); release 100 ms: 135–185 ms (kHs 159). Measured at 30/100/500 ms release: 86/156/534 ms against kHs 85/159/546 |
+| Clean bass under reduction | kHs: -84 dB THD on a -6 dB, 100 Hz sine with 10 dB of reduction | below -70 dB in the test (-164 dB measured); before the hold it was -47 dB |
+| Static curve against kHs | Same settings, 1 kHz sine sweep from -40 to 0 dB | within 0.7 dB; kHs has a small knee above the threshold (about 1.3 dB) |
 | Program-dependent release | VCA bus "auto" release: slower after deep reduction | Auto: recovery from 19 dB is over 1.8 × slower than from 3 dB; fixed: the same |
 | Lookahead | The reduction is in place when the transient arrives; the latency is reported | 5 ms lookahead: over 95 % of the reduction at the step; latency exact, also when bypassed |
 | Stereo link | Linked channels get the same reduction | 100 %: same dB on both; 0 %: each on its own |

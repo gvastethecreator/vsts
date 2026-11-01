@@ -3,6 +3,11 @@
 //! peak or RMS detection, a sidechain high-pass, stereo link, attack and release smoothing of the
 //! gain reduction in dB, program-dependent auto release, and lookahead.
 //!
+//! The detector holds each peak for 50 ms before it falls, so the gain does not ripple inside a
+//! bass cycle (no added distortion), and the attack runs through two smoothing stages (a soft
+//! S-shaped onset). Both follow measurements of a clean digital reference compressor in
+//! miniplay's host: release lands near Release + 50 ms, attack near twice Attack.
+//!
 //! The audio always runs 10 ms late (the longest lookahead) and the plugin reports that latency;
 //! Lookahead only sets how far ahead of the audio the detector listens. So moving Lookahead never
 //! needs a host restart.
@@ -21,6 +26,9 @@ const SC_OFF_HZ: f32 = 20.5;
 pub const MAKEUP_REF_DB: f32 = -12.0;
 /// Auto Release stretches the release up to this factor as the reduction reaches 12 dB.
 const AUTO_RELEASE_SPAN: f32 = 5.0;
+/// The detector holds a peak this long, then falls with DETECTOR_FALL_MS.
+const HOLD_MS: f32 = 50.0;
+const DETECTOR_FALL_MS: f32 = 10.0;
 
 pub fn latency_samples(rate: f32) -> u32 {
     (LATENCY_MS * 0.001 * rate).round() as u32
@@ -57,7 +65,11 @@ pub struct Compressor {
     lines: [DelayLine; 2],
     sc: [[OnePole; 2]; 2],
     mean_square: [f32; 2],
-    /// Smoothed gain reduction per channel, in dB (0 or below).
+    /// Held detector level and the samples of hold left, per channel.
+    peak: [f32; 2],
+    hold: [u32; 2],
+    /// Gain reduction per channel in dB (0 or below): the first smoothing stage, and the output.
+    stage: [f32; 2],
     reduction: [f32; 2],
     makeup: Smoother,
     mix: Smoother,
@@ -73,6 +85,9 @@ impl Dsp for Compressor {
             lines: [DelayLine::new(latency + 1), DelayLine::new(latency + 1)],
             sc: [[OnePole::default(); 2]; 2],
             mean_square: [0.0; 2],
+            peak: [0.0; 2],
+            hold: [0; 2],
+            stage: [0.0; 2],
             reduction: [0.0; 2],
             makeup: Smoother::new(20.0, rate, 0.0),
             mix: Smoother::new(20.0, rate, 1.0),
@@ -87,6 +102,9 @@ impl Dsp for Compressor {
             f.reset();
         }
         self.mean_square = [0.0; 2];
+        self.peak = [0.0; 2];
+        self.hold = [0; 2];
+        self.stage = [0.0; 2];
         self.reduction = [0.0; 2];
         self.fresh = true;
     }
@@ -114,6 +132,8 @@ impl Dsp for Compressor {
         }
         let link = p[param::STEREO_LINK] / 100.0;
         let ahead = ((p[param::LOOKAHEAD] * 0.001 * rate).round() as usize).min(self.latency);
+        let hold = (HOLD_MS * 0.001 * rate) as u32;
+        let fall = coef(DETECTOR_FALL_MS, rate);
         let (mut most_reduction, mut most_level, mut most_out) = (0.0f32, 0.0f32, 0.0f32);
 
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
@@ -128,12 +148,22 @@ impl Dsp for Compressor {
                         d = f.highpass(d);
                     }
                 }
-                level[c] = if rms {
+                let raw = if rms {
                     self.mean_square[c] += (d * d - self.mean_square[c]) * rms_coef;
                     self.mean_square[c].sqrt()
                 } else {
                     d.abs()
                 };
+                // Peak hold: a new peak restarts the hold; after it, the level falls quickly.
+                if raw >= self.peak[c] {
+                    self.peak[c] = raw;
+                    self.hold[c] = hold;
+                } else if self.hold[c] > 0 {
+                    self.hold[c] -= 1;
+                } else {
+                    self.peak[c] = raw + fall * (self.peak[c] - raw);
+                }
+                level[c] = self.peak[c];
             }
             let db = [20.0 * level[0].max(1e-6).log10(), 20.0 * level[1].max(1e-6).log10()];
             let linked = db[0].max(db[1]);
@@ -141,7 +171,7 @@ impl Dsp for Compressor {
             for c in 0..2 {
                 let x = linked * link + db[c] * (1.0 - link);
                 let target = curve(x, threshold, ratio, knee) - x;
-                let s = self.reduction[c];
+                let s = self.stage[c];
                 let a = if target < s {
                     attack
                 } else {
@@ -149,7 +179,10 @@ impl Dsp for Compressor {
                     let depth = (-s / 12.0).min(1.0);
                     release + depth * (slow_release - release)
                 };
-                self.reduction[c] = target + a * (s - target);
+                self.stage[c] = target + a * (s - target);
+                // Second stage: attack only (the soft onset); releases follow the first stage.
+                let s1 = self.stage[c];
+                self.reduction[c] = if s1 < self.reduction[c] { s1 + attack * (self.reduction[c] - s1) } else { s1 };
                 let audio = self.lines[c].tap(self.latency);
                 let wet = audio * db_to_gain(self.reduction[c] + makeup);
                 out[c] = audio + mix * (wet - audio);
@@ -252,14 +285,39 @@ mod tests {
     }
 
     #[test]
-    fn attack_and_release_are_time_constants() {
+    fn attack_and_release_land_where_the_reference_does() {
+        // Measured on the reference compressor in miniplay's host (10 ms / 100 ms): 63 % of the
+        // attack after 25 ms (two stages), of the release after 159 ms (a hold, then Release).
         let p = params(&[(param::THRESHOLD, -30.0), (param::RATIO, 20.0), (param::KNEE, 0.0), (param::ATTACK, 10.0), (param::RELEASE, 100.0)]);
         let n = latency_samples(RATE) as usize;
         let trace = gain_trace(&p, &[(0, -40.0), (12000, -10.0), (36000, -35.0)], 72000);
-        let attack = time_constant(&trace[..36000 + n], 12000 + n);
-        let release = time_constant(&trace, 36000 + n);
-        assert!((attack as f32 / 480.0 - 1.0).abs() < 0.05, "attack {attack} samples");
-        assert!((release as f32 / 4800.0 - 1.0).abs() < 0.05, "release {release} samples");
+        let attack = time_constant(&trace[..36000 + n], 12000 + n) as f32 / 48.0;
+        let release = time_constant(&trace, 36000 + n) as f32 / 48.0;
+        assert!((18.0..30.0).contains(&attack), "attack {attack:.1} ms");
+        assert!((135.0..185.0).contains(&release), "release {release:.1} ms");
+    }
+
+    #[test]
+    fn a_bass_tone_under_reduction_stays_clean() {
+        // The held detector keeps the gain still inside each cycle. The reference measures
+        // -84 dB THD here; the old per-sample detector gave -47 dB.
+        let p = params(&[(param::THRESHOLD, -20.0), (param::RATIO, 4.0), (param::KNEE, 0.0), (param::ATTACK, 10.0), (param::RELEASE, 100.0)]);
+        let x: Vec<f32> = (0..144000).map(|i| (std::f32::consts::TAU * 100.0 * i as f32 / RATE).sin() * 0.5).collect();
+        let (mut l, mut r) = (x.clone(), x.clone());
+        run(&p, &mut l, &mut r);
+        let tail = &l[96000..];
+        let bin = |k: usize| {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (i, v) in tail.iter().enumerate() {
+                let a = std::f64::consts::TAU * (k * 100 * i) as f64 / RATE as f64;
+                re += *v as f64 * a.cos();
+                im -= *v as f64 * a.sin();
+            }
+            re.hypot(im)
+        };
+        let harmonics = (2..10).map(|k| bin(k).powi(2)).sum::<f64>().sqrt();
+        let thd = 20.0 * (harmonics / bin(1)).log10();
+        assert!(thd < -70.0, "THD {thd:.1} dB");
     }
 
     #[test]
@@ -272,7 +330,8 @@ mod tests {
         let (shallow, deep) = (release(&auto, 3.0), release(&auto, 20.0));
         assert!(deep > shallow * 1.8, "auto: deep {deep}, shallow {shallow}");
         let (shallow, deep) = (release(&fixed, 3.0), release(&fixed, 20.0));
-        assert!((deep / shallow - 1.0).abs() < 0.05, "fixed: deep {deep}, shallow {shallow}");
+        // Fixed release: nearly the same (the detector's 10 ms fall adds a little to deep drops).
+        assert!((deep / shallow - 1.0).abs() < 0.1, "fixed: deep {deep}, shallow {shallow}");
     }
 
     #[test]

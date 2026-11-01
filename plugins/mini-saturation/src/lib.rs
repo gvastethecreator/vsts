@@ -29,7 +29,7 @@ pub static PARAMS: [ParamDef; 10] = [
     ParamDef::toggle("auto_gain", "Auto Gain", true).short("Auto gain"),
     ParamDef::linear("tone", "Tone", -100.0, 100.0, 0.0, Unit::Percent).bipolar(),
     ParamDef::log("low_cut", "Low Cut", 20.0, 500.0, 20.0, Unit::Hz),
-    ParamDef::choice("oversampling", "Oversampling", &["Off", "2×", "4×", "8×"], 1),
+    ParamDef::choice("oversampling", "Oversampling", &["Off", "2×", "4×", "8×"], 2),
     ParamDef::linear("mix", "Mix", 0.0, 100.0, 100.0, Unit::Percent),
     ParamDef::linear("output", "Output", -24.0, 12.0, 0.0, Unit::Db).bipolar(),
     ParamDef::BYPASS,

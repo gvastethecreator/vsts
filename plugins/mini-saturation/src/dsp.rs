@@ -573,3 +573,37 @@ mod tests {
 }
 
 
+
+/// CPU per mode: `cargo test --release -p mini-saturation -- --ignored cpu --nocapture`.
+#[cfg(test)]
+mod cpu {
+    use super::*;
+    use mini_plug::mini_core::Telemetry;
+    use mini_plug::Plugin;
+
+    #[test]
+    #[ignore]
+    fn cpu() {
+        let rate = 48000.0;
+        let telemetry = Telemetry::default();
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
+        for os in 0..4 {
+            let mut p: Vec<f32> = crate::MiniSaturation::PARAMS.iter().map(|d| d.default).collect();
+            p[param::OVERSAMPLING] = os as f32;
+            p[param::DRIVE] = 24.0;
+            let mut dsp = Saturation::new(rate);
+            let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+            let seconds = 10;
+            let start = std::time::Instant::now();
+            for block in 0..(seconds * 48000 / 512) {
+                for (i, (a, b)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
+                    *a = ((block * 512 + i) as f32 * 0.0577).sin() * 0.5;
+                    *b = *a;
+                }
+                dsp.process(&p, &mut l, &mut r, &ctx);
+            }
+            let used = start.elapsed().as_secs_f64() / seconds as f64 * 100.0;
+            println!("oversampling {os}: {used:.2} % of one core (stereo, 48 kHz)");
+        }
+    }
+}

@@ -168,6 +168,10 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
   the RMS of a -12 dBFS test sine.
 - Latency: always 54 samples, the 8× chain rounded up; the other modes pad to it, so the latency
   never changes and Mix stays aligned.
+- Default oversampling is 4× (spec 54 said 2×): with heavy drive 2× leaves aliases at -42 dB,
+  4× reaches -71 to -75 dB like kHs Distortion. CPU, stereo at 48 kHz, 24 dB of drive, one core
+  of a Ryzen 9 3900XT (`cargo test --release -p mini-saturation -- --ignored cpu --nocapture`):
+  Off 1.0 %, 2× 5.7 %, 4× 9.7 %, 8× 14.5 %.
 - Measured against (tests in `plugins/mini-saturation/src/dsp.rs`):
 
 | Target | Published value | mini saturation |

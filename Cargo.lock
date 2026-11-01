@@ -830,6 +830,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mini-chorus"
+version = "0.1.0"
+dependencies = [
+ "mini-dsp",
+ "mini-plug",
+]
+
+[[package]]
 name = "mini-compressor"
 version = "0.1.0"
 dependencies = [

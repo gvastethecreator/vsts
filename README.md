@@ -16,7 +16,7 @@ EQ, saturation and chorus/flanger. Windows x64.
 
 ## Work
 
-- Tests: `cargo test -p mini-reverb` (and the shared crates).
+- Tests: `cargo test --workspace` (or `-p mini-<plugin>`).
 - Editor preview: `cargo run -p mini-reverb --example preview` opens a window fed by a test signal.
 - Screenshot: add `-- --shot file.png [--dark|--light] [--surface flat|relief|console|layers] [--size WxH] [key=value ...]`;
   it renders headless, no window.
@@ -168,6 +168,27 @@ measurements, and the check is a unit test.
 | Clean to dirty | A quiet signal through little drive stays clean | -40 dBFS at 0 dB drive: harmonics below -70 dB |
 | Fixed latency | Reported once, the same in every mode | the impulse lands on the reported 54 samples in all four modes |
 | Tone | A tilt around 1 kHz | ±100 %: more than 5 dB up at one end and down at the other; 0 % flat |
+
+### mini chorus
+
+- References by Mode: Chorus is the bucket-brigade (BBD) chorus of 1980s polysynths and the
+  classic stereo chorus pedal (1 to 4 voices, a soft high cut); Flanger is a "jet" flanger with a
+  short delay and strong positive or negative feedback; Vibrato is a pitch-vibrato pedal (its
+  preset runs 100 % wet).
+- Algorithm: cubic-interpolated delay lines, one LFO per voice spread evenly in phase, the R
+  channel offset by Stereo Phase. Each voice sweeps between Delay and Delay · (1 - 0.95 · Depth).
+  Spread detunes the voices' center delays and pans them. Feedback (up to ±95 %) comes from
+  voice 1, read before the write so the loop is exactly its delay. High Cut is 12 dB/oct on the
+  wet signal and 6 dB/oct in the loop. Random is a smooth random LFO.
+- Measured against (tests in `plugins/mini-chorus/src/dsp.rs`):
+
+| Target | Published value | mini chorus |
+|---|---|---|
+| Vibrato depth | Pitch follows the slope of the delay: peak deviation = sweep · 2π · rate | measured deviation within 10 % of theory (4 ms, 40 %, 5 Hz) |
+| Flanger comb | Peaks at k / delay, notches halfway; positive and negative feedback swap them | measured sines within 1 dB of the drawn comb at ±70 % and 0 % feedback; notches deeper than 30 dB |
+| Wide but mono-compatible | Decorrelated sides that do not cancel in mono | 4 voices, 100 % Spread: L/R correlation under 0.9, mono sum loses less than 3 dB |
+| No zipper noise | Delay moves glide | block-wise jumps between 2 and 20 ms never bend a 220 Hz sine more than 0.002 |
+| Synced LFO, bounded feedback | The sweep follows the tempo; full feedback rings out | 1/4 at 120 BPM sweeps every 0.5 s; ±100 % feedback dies away |
 
 ## Notes
 

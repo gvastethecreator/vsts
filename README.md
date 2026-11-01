@@ -178,6 +178,8 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 | Clean to dirty | A quiet signal through little drive stays clean | -40 dBFS at 0 dB drive: harmonics below -70 dB |
 | Fixed latency | Reported once, the same in every mode | the impulse lands on the reported 54 samples in all four modes |
 | Tone | A tilt around 1 kHz | ±100 %: more than 5 dB up at one end and down at the other; 0 % flat |
+| Against kHs Distortion: shapes | 200 Hz sine at 0 dBFS, 12 dB drive, in miniplay's host | Tape = Overdrive (H3/H5/H7 -11.6/-19.5/-26.9 against -11.3/-18.9/-25.8 dB); Hard = Hard Clip and Fold = Sine within 0.2 dB. Soft Clip is a cubic clipper, unlike kHs Saturate; Tube has no kHs match |
+| Against kHs Distortion: aliasing | 5 kHz sine at +20 dB: kHs -74 dB (Hard Clip), -78 dB (Overdrive) | 4×: -71 / -75 dB; the default 2×: -49 / -42 dB; 8×: -86 / -106 dB |
 
 ### mini chorus
 
@@ -199,6 +201,8 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 | Wide but mono-compatible | Decorrelated sides that do not cancel in mono | 4 voices, 100 % Spread: L/R correlation under 0.9, mono sum loses less than 3 dB |
 | No zipper noise | Delay moves glide | block-wise jumps between 2 and 20 ms never bend a 220 Hz sine more than 0.002 |
 | Synced LFO, bounded feedback | The sweep follows the tempo; full feedback rings out | 1/4 at 120 BPM sweeps every 0.5 s; ±100 % feedback dies away |
+| Against kHs Chorus | Click train in miniplay's host: kHs sweeps Delay to Delay + Depth, one tap per side in antiphase | set alike (1 voice, 180°, 8 ms, 4 ms swing) the taps trace the same 4.02–8.02 ms path at 0.6 Hz; tap level 0.47 against 0.43 |
+| Against kHs Chorus and Flanger: Mix | kHs Mix 100 % keeps the dry signal (equal blend, the deepest comb) | mini Mix 50 % is that blend; 100 % is wet only, which Vibrato needs. Feedback combs match in shape: peaks and notches swap with the sign |
 
 ## Notes
 

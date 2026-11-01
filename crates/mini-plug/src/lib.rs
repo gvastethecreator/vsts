@@ -11,8 +11,8 @@ pub mod vst3;
 use std::ffi::CStr;
 use std::sync::Arc;
 
-pub use mini_core::{self, Dsp, Kind, ParamDef, Shared, Unit};
-pub use mini_ui::{self, egui, Kit};
+pub use mini_core::{self, Ctx, Dsp, Kind, ParamDef, Preset, Shared, Unit};
+pub use mini_ui::{self, egui, Control, Group, Kit};
 
 pub const VENDOR: &str = "GVASTE";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -28,10 +28,10 @@ pub struct Info {
     pub clap_features: &'static [&'static CStr],
     /// VST3 sub-categories ("Fx|Reverb").
     pub vst3_category: &'static str,
-    /// The plugin's accent colour (0xRRGGBB).
-    pub accent: u32,
-    /// Logical editor size.
-    pub size: (u32, u32),
+    /// The word after "mini" in the editor header ("reverb").
+    pub short_name: &'static str,
+    /// The plugin's accent for dark and for light (0xRRGGBB).
+    pub accent: (u32, u32),
 }
 
 impl Info {
@@ -44,6 +44,10 @@ pub trait Plugin: 'static {
     const INFO: Info;
     /// The parameters, in host-id order. The last one must be [`ParamDef::BYPASS`].
     const PARAMS: &'static [ParamDef];
+    /// Factory presets: plain values over the defaults.
+    const PRESETS: &'static [Preset];
+    /// Parameter keys for miniplay's compact rack card, in order.
+    const CARD: &'static [&'static str];
     type Dsp: Dsp;
     /// Editor-side state that lives as long as one open editor (histories, smoothed spectra).
     type View: Default + 'static;
@@ -53,8 +57,8 @@ pub trait Plugin: 'static {
         0
     }
 
-    /// Draws the editor body (below the shared header) into `body`.
-    fn editor(view: &mut Self::View, kit: &Kit, ui: &mut egui::Ui, body: egui::Rect);
+    /// Draws the editor (usually `kit.layout(ui)`, a live view, groups and the side column).
+    fn editor(view: &mut Self::View, kit: &Kit, ui: &mut egui::Ui);
 }
 
 pub(crate) fn current_tail<P: Plugin>(shared: &Shared) -> u32 {
@@ -67,12 +71,27 @@ pub(crate) fn current_tail<P: Plugin>(shared: &Shared) -> u32 {
 /// The frame closure for an editor of `P`.
 pub(crate) fn editor_frame<P: Plugin>(shared: Arc<Shared>, host: Box<dyn mini_ui::HostEdits>) -> mini_ui::Frame {
     let mut view = P::View::default();
+    let brand = mini_ui::Brand { name: P::INFO.short_name, accent: P::INFO.accent, presets: P::PRESETS };
     Box::new(move |ctx| {
+        let width = ctx.screen_rect().width();
+        let kit = Kit::new(&shared, &*host, &brand, width);
+        let mut visuals = if kit.pal.light { egui::Visuals::light() } else { egui::Visuals::dark() };
+        visuals.panel_fill = kit.pal.panel;
+        visuals.window_fill = kit.pal.panel;
+        visuals.extreme_bg_color = kit.pal.well;
+        visuals.selection.bg_fill = kit.pal.accent_fill(0.35);
+        ctx.set_visuals(visuals);
+        let mut wanted = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-            let kit = Kit::new(&shared, &*host, P::INFO.accent);
-            let body = kit.frame(ui, P::INFO.name_str());
-            P::editor(&mut view, &kit, ui, body);
+            P::editor(&mut view, &kit, ui);
+            if let Some(size) = kit.resize_handle(ui) {
+                if size != shared.editor_size(mini_ui::DEFAULT_SIZE) && host.resize(size.0, size.1) {
+                    shared.set_editor_size(size);
+                    wanted = Some(size);
+                }
+            }
         });
+        wanted
     })
 }
 

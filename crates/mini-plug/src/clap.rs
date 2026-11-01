@@ -159,6 +159,7 @@ struct Instance<P: Plugin> {
     host: *const clap_host,
     host_params: *const clap_host_params,
     host_tail: *const clap_host_tail,
+    host_gui: *const clap_host_gui,
     shared: Arc<Shared>,
     edits: Arc<Edits>,
     main: Mutex<Main>,
@@ -194,6 +195,7 @@ impl<P: Plugin> Instance<P> {
             host,
             host_params: ptr::null(),
             host_tail: ptr::null(),
+            host_gui: ptr::null(),
             shared: Arc::new(Shared::new(P::PARAMS)),
             edits: Arc::new(Edits { tx: Mutex::new(tx), rx: Mutex::new(rx) }),
             main: Mutex::new(Main { sample_rate: 48000.0, channels: 2, window: None, scale: 1.0 }),
@@ -221,7 +223,7 @@ impl<P: Plugin> Instance<P> {
                 can_resize: Some(gui_can_resize),
                 get_resize_hints: Some(gui_resize_hints),
                 adjust_size: Some(gui_adjust_size::<P>),
-                set_size: Some(gui_set_size),
+                set_size: Some(gui_set_size::<P>),
                 set_parent: Some(gui_set_parent::<P>),
                 set_transient: Some(gui_set_transient),
                 suggest_title: Some(gui_suggest_title),
@@ -316,6 +318,7 @@ unsafe extern "C" fn init<P: Plugin>(plugin: *const clap_plugin) -> bool {
     let this = &mut *(plugin as *mut Instance<P>);
     this.host_params = this.host_extension(CLAP_EXT_PARAMS);
     this.host_tail = this.host_extension(CLAP_EXT_TAIL);
+    this.host_gui = this.host_extension(CLAP_EXT_GUI);
     true
 }
 
@@ -381,8 +384,12 @@ unsafe extern "C" fn process<P: Plugin>(plugin: *const clap_plugin, process: *co
         *slot = std::slice::from_raw_parts_mut(dst, frames);
     }
     output.constant_mask = 0;
+    let tempo = match process.transport.as_ref() {
+        Some(t) if t.flags & CLAP_TRANSPORT_HAS_TEMPO != 0 => t.tempo as f32,
+        _ => 120.0,
+    };
     let [left, right] = slices;
-    changes.render(&this.shared, engine, left, (channels == 2).then_some(right));
+    changes.render(&this.shared, engine, left, (channels == 2).then_some(right), tempo);
     this.check_tail();
     CLAP_PROCESS_CONTINUE
 }
@@ -604,30 +611,42 @@ unsafe extern "C" fn gui_set_scale<P: Plugin>(plugin: *const clap_plugin, scale:
     true
 }
 
-fn physical<P: Plugin>(scale: f32) -> (u32, u32) {
-    ((P::INFO.size.0 as f32 * scale).round() as u32, (P::INFO.size.1 as f32 * scale).round() as u32)
+fn logical(physical: (u32, u32), scale: f32) -> (u32, u32) {
+    mini_ui::constrain(((physical.0 as f32 / scale).round() as u32, (physical.1 as f32 / scale).round() as u32))
 }
 
 unsafe extern "C" fn gui_get_size<P: Plugin>(plugin: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
-    let (w, h) = physical::<P>(Instance::<P>::from(plugin).main().scale);
+    let this = Instance::<P>::from(plugin);
+    let (w, h) = mini_ui::physical(mini_ui::constrain(this.shared.editor_size(mini_ui::DEFAULT_SIZE)), this.main().scale);
     *width = w;
     *height = h;
     true
 }
 
 unsafe extern "C" fn gui_can_resize(_plugin: *const clap_plugin) -> bool {
-    false
+    true
 }
 
-unsafe extern "C" fn gui_resize_hints(_plugin: *const clap_plugin, _hints: *mut clap_gui_resize_hints) -> bool {
-    false
+unsafe extern "C" fn gui_resize_hints(_plugin: *const clap_plugin, hints: *mut clap_gui_resize_hints) -> bool {
+    *hints = clap_gui_resize_hints { can_resize_horizontally: true, can_resize_vertically: true, preserve_aspect_ratio: false, aspect_ratio_width: 0, aspect_ratio_height: 0 };
+    true
 }
 
 unsafe extern "C" fn gui_adjust_size<P: Plugin>(plugin: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
-    gui_get_size::<P>(plugin, width, height)
+    let scale = Instance::<P>::from(plugin).main().scale;
+    let (w, h) = mini_ui::physical(logical((*width, *height), scale), scale);
+    *width = w;
+    *height = h;
+    true
 }
 
-unsafe extern "C" fn gui_set_size(_plugin: *const clap_plugin, _width: u32, _height: u32) -> bool {
+unsafe extern "C" fn gui_set_size<P: Plugin>(plugin: *const clap_plugin, width: u32, height: u32) -> bool {
+    let this = Instance::<P>::from(plugin);
+    let main = this.main();
+    match &main.window {
+        Some(window) => window.set_size((width, height)),
+        None => this.shared.set_editor_size(logical((width, height), main.scale)),
+    }
     true
 }
 
@@ -637,11 +656,11 @@ unsafe extern "C" fn gui_set_parent<P: Plugin>(plugin: *const clap_plugin, windo
         return false;
     }
     let parent = (*window).specific.win32;
-    let host = ClapEdits { host: this.host, host_params: this.host_params, edits: this.edits.clone(), _p: PhantomData::<P> };
-    let frame = editor_frame::<P>(this.shared.clone(), Box::new(host));
     let mut main = this.main();
     let scale = main.scale;
-    main.window = Some(mini_ui::open(parent, P::INFO.name_str(), P::INFO.size, scale, this.shared.clone(), frame));
+    let host = ClapEdits { host: this.host, host_params: this.host_params, host_gui: this.host_gui, edits: this.edits.clone(), scale, _p: PhantomData::<P> };
+    let frame = editor_frame::<P>(this.shared.clone(), Box::new(host));
+    main.window = Some(mini_ui::open(parent, P::INFO.name_str(), scale, this.shared.clone(), frame));
     true
 }
 
@@ -663,7 +682,9 @@ unsafe extern "C" fn gui_hide(_plugin: *const clap_plugin) -> bool {
 struct ClapEdits<P> {
     host: *const clap_host,
     host_params: *const clap_host_params,
+    host_gui: *const clap_host_gui,
     edits: Arc<Edits>,
+    scale: f32,
     _p: PhantomData<P>,
 }
 
@@ -691,5 +712,15 @@ impl<P: Plugin> mini_ui::HostEdits for ClapEdits<P> {
 
     fn end(&self, index: usize) {
         self.send(Edit::End(index as u32));
+    }
+
+    fn resize(&self, width: u32, height: u32) -> bool {
+        let (w, h) = mini_ui::physical((width, height), self.scale);
+        unsafe {
+            match self.host_gui.as_ref().and_then(|g| g.request_resize) {
+                Some(request) => request(self.host, w, h),
+                None => false,
+            }
+        }
     }
 }

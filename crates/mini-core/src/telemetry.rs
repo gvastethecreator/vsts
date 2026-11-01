@@ -62,6 +62,23 @@ pub struct Telemetry {
     pub input: [Ring; 2],
     /// Output after the effect (and bypass), left and right.
     pub output: [Ring; 2],
+    /// Peak input and output since the editor last read them.
+    pub peaks: [AtomicF32; 2],
     /// Plugin-defined live values (gain reduction, LFO phase, ...).
     pub meters: [AtomicF32; 8],
+}
+
+impl Telemetry {
+    /// Raises a peak meter; the editor reads and clears it with [`Telemetry::take_peak`].
+    pub fn raise_peak(&self, index: usize, value: f32) {
+        if value > self.peaks[index].get() {
+            self.peaks[index].set(value);
+        }
+    }
+
+    pub fn take_peak(&self, index: usize) -> f32 {
+        let v = self.peaks[index].get();
+        self.peaks[index].set(0.0);
+        v
+    }
 }

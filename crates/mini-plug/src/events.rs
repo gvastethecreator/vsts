@@ -39,7 +39,7 @@ impl Changes {
     }
 
     /// Applies each change at its offset and renders the audio between them.
-    pub fn render<D: Dsp>(&mut self, shared: &Shared, engine: &mut Engine<D>, left: &mut [f32], mut right: Option<&mut [f32]>) {
+    pub fn render<D: Dsp>(&mut self, shared: &Shared, engine: &mut Engine<D>, left: &mut [f32], mut right: Option<&mut [f32]>, tempo: f32) {
         let items = &mut self.items[..self.len];
         // Stable insertion sort: hosts usually send changes already ordered.
         for i in 1..items.len() {
@@ -54,13 +54,13 @@ impl Changes {
         for change in items.iter() {
             let at = (change.offset as usize).min(frames);
             if at > pos {
-                engine.process(shared, &mut left[pos..at], right.as_deref_mut().map(|r| &mut r[pos..at]));
+                engine.process(shared, &mut left[pos..at], right.as_deref_mut().map(|r| &mut r[pos..at]), tempo);
                 pos = at;
             }
             shared.params.set(change.index as usize, change.normalized);
         }
         if pos < frames {
-            engine.process(shared, &mut left[pos..], right.map(|r| &mut r[pos..]));
+            engine.process(shared, &mut left[pos..], right.map(|r| &mut r[pos..]), tempo);
         }
         self.len = 0;
     }

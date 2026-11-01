@@ -1,19 +1,27 @@
 //! The block engine: runs a plugin's DSP in chunks no longer than the host's maximum block,
-//! crossfades bypass, and feeds the editor's telemetry. Allocates only in `new`.
+//! applies the shared Output gain, crossfades bypass, and feeds the editor's telemetry.
+//! Allocates only in `new`.
 
 use std::sync::atomic::Ordering;
 
-use mini_dsp::{DenormalGuard, Smoother};
+use mini_dsp::{db_to_gain, DenormalGuard, Smoother};
 
 use crate::{Shared, Telemetry};
 
+/// What the host tells the DSP besides audio and parameters.
+pub struct Ctx<'a> {
+    /// Host tempo in beats per minute (120 when the host gives none).
+    pub tempo: f32,
+    pub telemetry: &'a Telemetry,
+}
+
 /// A plugin's audio processor. `process` gets every parameter's plain value in definition order
-/// (bypass included, which the engine handles) and stereo buffers of any length.
+/// and stereo buffers of any length. The engine handles `bypass` and `output`.
 pub trait Dsp: Send + 'static {
     /// Allocate everything here; nothing may allocate in `process`.
     fn new(sample_rate: f32) -> Self;
     fn reset(&mut self);
-    fn process(&mut self, params: &[f32], left: &mut [f32], right: &mut [f32], telemetry: &Telemetry);
+    fn process(&mut self, params: &[f32], left: &mut [f32], right: &mut [f32], ctx: &Ctx);
 }
 
 pub struct Engine<D: Dsp> {
@@ -22,6 +30,8 @@ pub struct Engine<D: Dsp> {
     dry: [Vec<f32>; 2],
     mono: Vec<f32>,
     bypass: Smoother,
+    output: Smoother,
+    output_index: Option<usize>,
     fresh: bool,
 }
 
@@ -34,6 +44,8 @@ impl<D: Dsp> Engine<D> {
             dry: [vec![0.0; max_block], vec![0.0; max_block]],
             mono: vec![0.0; max_block],
             bypass: Smoother::new(8.0, sample_rate, 0.0),
+            output: Smoother::new(20.0, sample_rate, 1.0),
+            output_index: shared.index_of("output"),
             fresh: true,
         }
     }
@@ -44,15 +56,20 @@ impl<D: Dsp> Engine<D> {
     }
 
     /// Processes in place. `right` is `None` for a mono bus.
-    pub fn process(&mut self, shared: &Shared, left: &mut [f32], mut right: Option<&mut [f32]>) {
+    pub fn process(&mut self, shared: &Shared, left: &mut [f32], mut right: Option<&mut [f32]>, tempo: f32) {
         let _guard = DenormalGuard::new();
         shared.plain_values(&mut self.values);
         let bypass = self.values[shared.bypass_index()];
+        let output = self.output_index.map_or(1.0, |i| db_to_gain(self.values[i]));
         if self.fresh {
             self.bypass.reset(bypass);
+            self.output.reset(output);
             self.fresh = false;
         }
         self.bypass.set(bypass);
+        self.output.set(output);
+        let telemetry = &shared.telemetry;
+        let ctx = Ctx { tempo: if tempo.is_finite() && tempo > 0.0 { tempo } else { 120.0 }, telemetry };
         let feed = shared.editor_open.load(Ordering::Relaxed);
         let chunk = self.mono.len();
         let mut start = 0;
@@ -70,20 +87,25 @@ impl<D: Dsp> Engine<D> {
             self.dry[0][..n].copy_from_slice(l);
             self.dry[1][..n].copy_from_slice(r);
             if feed {
-                shared.telemetry.input[0].push(l);
-                shared.telemetry.input[1].push(r);
+                telemetry.input[0].push(l);
+                telemetry.input[1].push(r);
+                telemetry.raise_peak(0, peak(l).max(peak(r)));
             }
-            self.dsp.process(&self.values, l, r, &shared.telemetry);
+            self.dsp.process(&self.values, l, r, &ctx);
             for i in 0..n {
+                let g = self.output.next();
                 let b = self.bypass.next();
+                l[i] *= g;
+                r[i] *= g;
                 if b > 0.0 {
                     l[i] += (self.dry[0][i] - l[i]) * b;
                     r[i] += (self.dry[1][i] - r[i]) * b;
                 }
             }
             if feed {
-                shared.telemetry.output[0].push(l);
-                shared.telemetry.output[1].push(r);
+                telemetry.output[0].push(l);
+                telemetry.output[1].push(r);
+                telemetry.raise_peak(1, peak(l).max(peak(r)));
             }
             if right.is_none() {
                 for (l, r) in l.iter_mut().zip(&self.mono[..n]) {
@@ -93,4 +115,8 @@ impl<D: Dsp> Engine<D> {
             start = end;
         }
     }
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0, |m, s| m.max(s.abs()))
 }

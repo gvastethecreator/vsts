@@ -46,7 +46,19 @@ pub fn run<P: Plugin>() {
     let mut state = String::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--light" => shared.light.store(true, Ordering::Relaxed),
+            "--light" => shared.set_theme(mini_core::Theme::Light),
+            "--dark" => shared.set_theme(mini_core::Theme::Dark),
+            "--size" => {
+                if let Some((w, h)) = args.next().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+                    shared.set_editor_size((w, h));
+                }
+            }
+            "--surface" => {
+                let names = ["flat", "relief", "console", "layers"];
+                if let Some(i) = args.next().and_then(|v| names.iter().position(|n| *n == v)) {
+                    shared.set_surface(mini_core::Surface::ALL[i]);
+                }
+            }
             "--shot" => shot = args.next().map(PathBuf::from),
             kv if kv.contains('=') => state.push_str(&format!("{kv}\n")),
             other => eprintln!("ignored argument {other}"),
@@ -65,7 +77,7 @@ pub fn run<P: Plugin>() {
             for i in 0..block {
                 (left[i], right[i]) = signal.next();
             }
-            engine.process(shared, &mut left, Some(&mut right));
+            engine.process(shared, &mut left, Some(&mut right), 120.0);
         }
     };
 
@@ -74,7 +86,8 @@ pub fn run<P: Plugin>() {
         shared.editor_open.store(true, Ordering::Relaxed);
         let mut frame = editor_frame::<P>(shared.clone(), Box::new(()));
         let fps = 60;
-        let (w, h, pixels) = crate::mini_ui::raster::render(P::INFO.size, 1.5, fps * 5 / 2, 1.0 / fps as f64, &mut *frame, &mut || feed(&shared, rate as usize / fps));
+        let size = crate::mini_ui::constrain(shared.editor_size(crate::mini_ui::DEFAULT_SIZE));
+        let (w, h, pixels) = crate::mini_ui::raster::render(size, 1.5, fps * 5 / 2, 1.0 / fps as f64, &mut |ctx| { frame(ctx); }, &mut || feed(&shared, rate as usize / fps));
         let write = || -> Result<(), String> {
             let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
             let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
@@ -100,7 +113,7 @@ pub fn run<P: Plugin>() {
         })
     };
     let title = format!("{} preview", P::INFO.name_str());
-    crate::mini_ui::run_blocking(&title, P::INFO.size, shared.clone(), editor_frame::<P>(shared, Box::new(())));
+    crate::mini_ui::run_blocking(&title, shared.clone(), editor_frame::<P>(shared, Box::new(())));
     running.store(false, Ordering::Relaxed);
     let _ = audio.join();
 }

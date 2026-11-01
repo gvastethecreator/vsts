@@ -10,6 +10,9 @@ pub enum Unit {
     Hz,
     Ms,
     Seconds,
+    /// Compression ratio ("4.0:1").
+    Ratio,
+    Degrees,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -26,16 +29,47 @@ pub enum Kind {
 pub struct ParamDef {
     /// Key in the saved state. Never change it once released.
     pub key: &'static str,
+    /// The automation name hosts show.
     pub name: &'static str,
+    /// The label under a knob ("Depth" for "Mod Depth").
+    pub short: &'static str,
     pub unit: Unit,
     pub kind: Kind,
     /// Plain default value.
     pub default: f32,
+    /// Drawn from the centre (pan-like values).
+    pub bipolar: bool,
 }
 
 impl ParamDef {
     /// Every plugin's last parameter. Hosts that own bypass (miniplay's rack) hide it.
-    pub const BYPASS: ParamDef = ParamDef { key: "bypass", name: "Bypass", unit: Unit::None, kind: Kind::Toggle, default: 0.0 };
+    pub const BYPASS: ParamDef = ParamDef::toggle("bypass", "Bypass", false);
+
+    pub const fn linear(key: &'static str, name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Self {
+        Self { key, name, short: name, unit, kind: Kind::Linear { min, max }, default, bipolar: false }
+    }
+
+    pub const fn log(key: &'static str, name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Self {
+        Self { key, name, short: name, unit, kind: Kind::Log { min, max }, default, bipolar: false }
+    }
+
+    pub const fn choice(key: &'static str, name: &'static str, options: &'static [&'static str], default: usize) -> Self {
+        Self { key, name, short: name, unit: Unit::None, kind: Kind::Choice(options), default: default as f32, bipolar: false }
+    }
+
+    pub const fn toggle(key: &'static str, name: &'static str, default: bool) -> Self {
+        Self { key, name, short: name, unit: Unit::None, kind: Kind::Toggle, default: default as u8 as f32, bipolar: false }
+    }
+
+    pub const fn short(mut self, short: &'static str) -> Self {
+        self.short = short;
+        self
+    }
+
+    pub const fn bipolar(mut self) -> Self {
+        self.bipolar = true;
+        self
+    }
 
     /// Number of discrete steps minus one (0 for continuous parameters).
     pub fn steps(&self) -> u32 {
@@ -98,6 +132,8 @@ impl ParamDef {
             Unit::Ms => format!("{v:.2} ms"),
             Unit::Seconds if v >= 10.0 => format!("{v:.1} s"),
             Unit::Seconds => format!("{v:.2} s"),
+            Unit::Ratio => format!("{v:.1}:1"),
+            Unit::Degrees => format!("{v:.0}°"),
         }
     }
 
@@ -126,7 +162,7 @@ impl ParamDef {
             (Unit::Hz, "k" | "khz") => 1000.0,
             (Unit::Ms, "s") => 1000.0,
             (Unit::Seconds, "ms") => 0.001,
-            (Unit::Hz, "hz") | (Unit::Ms, "ms") | (Unit::Seconds, "s") | (Unit::Db, "db") | (Unit::Percent, "%") => 1.0,
+            (Unit::Hz, "hz") | (Unit::Ms, "ms") | (Unit::Seconds, "s") | (Unit::Db, "db") | (Unit::Percent, "%") | (Unit::Ratio, ":1") | (Unit::Degrees, "°") => 1.0,
             _ => return None,
         };
         Some(self.to_normalized(number * scale))
@@ -136,11 +172,13 @@ impl ParamDef {
 /// Normalized values (0..1) in atomics: host, editor and audio thread read and write without locks.
 pub struct Params {
     values: Box<[AtomicU32]>,
+    /// Steps per parameter (0 = continuous); stepped values are stored on their steps.
+    steps: Box<[u32]>,
 }
 
 impl Params {
     pub fn new(defs: &[ParamDef]) -> Self {
-        Self { values: defs.iter().map(|d| AtomicU32::new(d.default_normalized().to_bits())).collect() }
+        Self { values: defs.iter().map(|d| AtomicU32::new(d.default_normalized().to_bits())).collect(), steps: defs.iter().map(ParamDef::steps).collect() }
     }
 
     pub fn len(&self) -> usize {
@@ -157,7 +195,12 @@ impl Params {
 
     pub fn set(&self, index: usize, normalized: f32) {
         if let (Some(slot), false) = (self.values.get(index), normalized.is_nan()) {
-            slot.store(normalized.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+            let mut n = normalized.clamp(0.0, 1.0);
+            let steps = self.steps[index];
+            if steps > 0 {
+                n = (n * steps as f32).round() / steps as f32;
+            }
+            slot.store(n.to_bits(), Ordering::Relaxed);
         }
     }
 }
@@ -168,17 +211,40 @@ mod tests {
 
     #[test]
     fn mappings_round_trip_and_text_parses_back() {
-        let hz = ParamDef { key: "f", name: "F", unit: Unit::Hz, kind: Kind::Log { min: 20.0, max: 20000.0 }, default: 1000.0 };
+        let hz = ParamDef::log("f", "F", 20.0, 20000.0, 1000.0, Unit::Hz);
         assert!((hz.to_plain(0.5) - 632.46).abs() < 0.1);
         assert!((hz.to_plain(hz.to_normalized(6300.0)) - 6300.0).abs() < 0.5);
         assert_eq!(hz.text(hz.to_normalized(6300.0)), "6.30 kHz");
         assert!((hz.to_plain(hz.parse("6.3k").unwrap()) - 6300.0).abs() < 0.5);
-        let ms = ParamDef { key: "t", name: "T", unit: Unit::Ms, kind: Kind::Linear { min: 0.0, max: 2000.0 }, default: 0.0 };
+        let ms = ParamDef::linear("t", "T", 0.0, 2000.0, 0.0, Unit::Ms);
         assert_eq!(ms.to_plain(ms.parse("1.2 s").unwrap()), 1200.0);
         assert_eq!(ms.text(ms.to_normalized(1200.0)), "1.20 s");
         assert!(ms.parse("12 kHz").is_none());
-        let mode = ParamDef { key: "m", name: "M", unit: Unit::None, kind: Kind::Choice(&["Room", "Hall", "Plate"]), default: 0.0 };
+        let mode = ParamDef::choice("m", "M", &["Room", "Hall", "Plate"], 0);
         assert_eq!(mode.to_plain(mode.parse("hall").unwrap()), 1.0);
         assert_eq!(mode.text(1.0), "Plate");
+        let params = Params::new(std::slice::from_ref(&mode));
+        params.set(0, 0.3);
+        assert_eq!(params.get(0), 0.5, "stepped values sit on their steps");
+    }
+}
+
+/// Note values for tempo-synced times, in beats (quarter notes).
+pub const NOTES: [(&str, f32); 16] = [
+    ("1/64", 1.0 / 16.0), ("1/32", 1.0 / 8.0), ("1/16T", 1.0 / 6.0), ("1/16", 0.25), ("1/16D", 0.375), ("1/8T", 1.0 / 3.0),
+    ("1/8", 0.5), ("1/8D", 0.75), ("1/4T", 2.0 / 3.0), ("1/4", 1.0), ("1/4D", 1.5), ("1/2", 2.0), ("1/2D", 3.0),
+    ("1 bar", 4.0), ("2 bars", 8.0), ("4 bars", 16.0),
+];
+
+/// Beats of a note name from [`NOTES`] (a quarter note when unknown).
+pub fn note_beats(name: &str) -> f32 {
+    NOTES.iter().find(|(n, _)| *n == name).map_or(1.0, |(_, b)| *b)
+}
+
+/// The note a choice parameter currently selects, in beats.
+pub fn choice_beats(def: &ParamDef, plain: f32) -> f32 {
+    match def.kind {
+        Kind::Choice(options) => note_beats(options[(plain as usize).min(options.len() - 1)]),
+        _ => 1.0,
     }
 }

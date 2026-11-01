@@ -8,6 +8,7 @@
 use std::ffi::{c_void, CStr};
 use std::marker::PhantomData;
 use std::ptr;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mini_core::{Engine, Shared};
@@ -359,8 +360,12 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             *slot = std::slice::from_raw_parts_mut(dst, frames);
         }
         output.silenceFlags = 0;
+        let tempo = match data.processContext.as_ref() {
+            Some(c) if c.state & ProcessContext_::StatesAndFlags_::kTempoValid as u32 != 0 => c.tempo as f32,
+            _ => 120.0,
+        };
         let [left, right] = slices;
-        changes.render(&self.shared, engine, left, (channels == 2).then_some(right));
+        changes.render(&self.shared, engine, left, (channels == 2).then_some(right), tempo);
         kResultOk
     }
 
@@ -371,7 +376,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 
 impl<P: Plugin> IProcessContextRequirementsTrait for Component<P> {
     unsafe fn getProcessContextRequirements(&self) -> uint32 {
-        0
+        IProcessContextRequirements_::Flags_::kNeedTempo as uint32
     }
 }
 
@@ -458,8 +463,11 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
         if name.is_null() || CStr::from_ptr(name) != CStr::from_ptr(ViewType::kEditor) {
             return ptr::null_mut();
         }
-        let view = ComWrapper::new(View::<P> { shared: self.shared.clone(), main: self.main.clone(), state: Mutex::new(ViewState::default()), _p: PhantomData });
-        view.to_com_ptr::<IPlugView>().expect("IPlugView").into_raw()
+        let view = ComWrapper::new(View::<P> { shared: self.shared.clone(), main: self.main.clone(), state: Mutex::new(ViewState::default()), this: AtomicPtr::default(), _p: PhantomData });
+        let ptr = view.to_com_ptr::<IPlugView>().expect("IPlugView").into_raw();
+        // Kept without a reference count, only to name ourselves in IPlugFrame::resizeView.
+        view.this.store(ptr, Ordering::Relaxed);
+        ptr
     }
 }
 
@@ -468,40 +476,57 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
 #[derive(Default)]
 struct ViewState {
     window: Option<mini_ui::Window>,
+    frame: Option<ComPtr<IPlugFrame>>,
     scale: f32,
     /// The host's window the editor lives in (an HWND), kept to reopen at a new scale.
     parent: usize,
 }
 
 unsafe impl Send for ViewState {}
+unsafe impl<P> Send for View<P> {}
+unsafe impl<P> Sync for View<P> {}
 
 pub struct View<P> {
     shared: Arc<Shared>,
     main: Arc<Mutex<Main>>,
     state: Mutex<ViewState>,
+    this: AtomicPtr<IPlugView>,
     _p: PhantomData<P>,
 }
 
-/// The editor's link to the host's component handler (UI thread only).
-struct Handler(Option<ComPtr<IComponentHandler>>);
+/// The editor's link to the host (UI thread only): the component handler for edits and the
+/// plug frame for resizes.
+struct Handler {
+    handler: Option<ComPtr<IComponentHandler>>,
+    frame: Option<ComPtr<IPlugFrame>>,
+    view: *mut IPlugView,
+    scale: f32,
+}
 
 impl mini_ui::HostEdits for Handler {
     fn begin(&self, index: usize) {
-        if let Some(h) = &self.0 {
+        if let Some(h) = &self.handler {
             unsafe { h.beginEdit(index as u32) };
         }
     }
 
     fn perform(&self, index: usize, normalized: f32) {
-        if let Some(h) = &self.0 {
+        if let Some(h) = &self.handler {
             unsafe { h.performEdit(index as u32, f64::from(normalized)) };
         }
     }
 
     fn end(&self, index: usize) {
-        if let Some(h) = &self.0 {
+        if let Some(h) = &self.handler {
             unsafe { h.endEdit(index as u32) };
         }
+    }
+
+    fn resize(&self, width: u32, height: u32) -> bool {
+        let Some(frame) = &self.frame else { return false };
+        let (w, h) = mini_ui::physical((width, height), self.scale);
+        let mut rect = ViewRect { left: 0, top: 0, right: w as int32, bottom: h as int32 };
+        unsafe { frame.resizeView(self.view, &mut rect) == kResultOk }
     }
 }
 
@@ -512,14 +537,18 @@ impl<P: Plugin> View<P> {
     }
 
     fn open(&self, parent: *mut c_void) -> mini_ui::Window {
-        let handler = Handler(lock(&self.main).handler.clone());
+        // One lock at a time: the guards below must not overlap (std mutexes do not re-enter).
+        let scale = self.scale();
+        let frame = lock(&self.state).frame.clone();
+        let handler = lock(&self.main).handler.clone();
+        let handler = Handler { handler, frame, view: self.this.load(Ordering::Relaxed), scale };
         let frame = editor_frame::<P>(self.shared.clone(), Box::new(handler));
-        mini_ui::open(parent, P::INFO.name_str(), P::INFO.size, self.scale(), self.shared.clone(), frame)
+        mini_ui::open(parent, P::INFO.name_str(), self.scale(), self.shared.clone(), frame)
     }
 
     fn physical_size(&self) -> (i32, i32) {
-        let s = self.scale();
-        ((P::INFO.size.0 as f32 * s).round() as i32, (P::INFO.size.1 as f32 * s).round() as i32)
+        let (w, h) = mini_ui::physical(mini_ui::constrain(self.shared.editor_size(mini_ui::DEFAULT_SIZE)), self.scale());
+        (w as i32, h as i32)
     }
 }
 
@@ -569,7 +598,17 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
         kResultOk
     }
 
-    unsafe fn onSize(&self, _new_size: *mut ViewRect) -> tresult {
+    unsafe fn onSize(&self, new_size: *mut ViewRect) -> tresult {
+        if new_size.is_null() {
+            return kResultFalse;
+        }
+        let r = &*new_size;
+        let physical = ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32);
+        let scale = self.scale();
+        match &lock(&self.state).window {
+            Some(window) => window.set_size(physical),
+            None => self.shared.set_editor_size(mini_ui::constrain(((physical.0 as f32 / scale) as u32, (physical.1 as f32 / scale) as u32))),
+        }
         kResultOk
     }
 
@@ -577,22 +616,25 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
         kResultOk
     }
 
-    unsafe fn setFrame(&self, _frame: *mut IPlugFrame) -> tresult {
+    unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {
+        lock(&self.state).frame = ComRef::from_raw(frame).map(|f| f.to_com_ptr());
         kResultOk
     }
 
     unsafe fn canResize(&self) -> tresult {
-        kResultFalse
+        kResultTrue
     }
 
     unsafe fn checkSizeConstraint(&self, rect: *mut ViewRect) -> tresult {
         if rect.is_null() {
             return kResultFalse;
         }
-        let (w, h) = self.physical_size();
         let r = &mut *rect;
-        r.right = r.left + w;
-        r.bottom = r.top + h;
+        let scale = self.scale();
+        let logical = mini_ui::constrain((((r.right - r.left).max(1) as f32 / scale) as u32, ((r.bottom - r.top).max(1) as f32 / scale) as u32));
+        let (w, h) = mini_ui::physical(logical, scale);
+        r.right = r.left + w as int32;
+        r.bottom = r.top + h as int32;
         kResultTrue
     }
 }
@@ -608,12 +650,19 @@ impl<P: Plugin> IPlugViewContentScaleSupportTrait for View<P> {
             state.scale = factor;
             state.window.take()
         };
-        // The editor's scale is fixed when it opens, so reopen it at the new scale.
+        // The editor's scale is fixed when it opens, so reopen it at the new scale and ask the
+        // host for the matching size.
         if let Some(old) = old {
             drop(old);
             let parent = lock(&self.state).parent as *mut c_void;
             let window = self.open(parent);
             lock(&self.state).window = Some(window);
+            let frame = lock(&self.state).frame.clone();
+            if let Some(frame) = frame {
+                let (w, h) = self.physical_size();
+                let mut rect = ViewRect { left: 0, top: 0, right: w, bottom: h };
+                frame.resizeView(self.this.load(Ordering::Relaxed), &mut rect);
+            }
         }
         kResultOk
     }

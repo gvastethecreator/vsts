@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/mini-dsp", "crates/mini-core", "crates/mini-ui", "crates/mini-plug", "plugins/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+
+# DSP tests run long impulse responses; keep them fast in debug test builds.
+[profile.test]
+opt-level = 2

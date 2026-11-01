@@ -1,0 +1,13 @@
+[package]
+name = "mini-reverb"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mini-dsp = { path = "../../crates/mini-dsp" }
+mini-plug = { path = "../../crates/mini-plug" }

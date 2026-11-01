@@ -8,9 +8,9 @@
 //! S-shaped onset). Both follow measurements of a clean digital reference compressor in
 //! miniplay's host: release lands near Release + 50 ms, attack near twice Attack.
 //!
-//! The audio always runs 10 ms late (the longest lookahead) and the plugin reports that latency;
-//! Lookahead only sets how far ahead of the audio the detector listens. So moving Lookahead never
-//! needs a host restart.
+//! Lookahead delays the audio and is the reported latency. A new Lookahead asks the host for a
+//! restart; until then the engine keeps the latency it was activated with (`Ctx::latency`) and
+//! the detector looks ahead by at most that much.
 
 use mini_dsp::{db_to_gain, DelayLine, OnePole, Smoother};
 use mini_plug::mini_core::{Ctx, Dsp};
@@ -30,8 +30,14 @@ const AUTO_RELEASE_SPAN: f32 = 5.0;
 const HOLD_MS: f32 = 50.0;
 const DETECTOR_FALL_MS: f32 = 10.0;
 
+/// The longest lookahead in samples (the delay line's size).
 pub fn latency_samples(rate: f32) -> u32 {
     (LATENCY_MS * 0.001 * rate).round() as u32
+}
+
+/// Lookahead in samples: the plugin's latency.
+pub fn lookahead_samples(p: &[f32], rate: f32) -> usize {
+    (p[param::LOOKAHEAD] * 0.001 * rate).round() as usize
 }
 
 /// The static curve: output level in dB for an input level in dB.
@@ -131,7 +137,8 @@ impl Dsp for Compressor {
             f.set(p[param::SC_HIGH_PASS], rate);
         }
         let link = p[param::STEREO_LINK] / 100.0;
-        let ahead = ((p[param::LOOKAHEAD] * 0.001 * rate).round() as usize).min(self.latency);
+        let latency = (ctx.latency as usize).min(self.latency);
+        let ahead = lookahead_samples(p, rate).min(latency);
         let hold = (HOLD_MS * 0.001 * rate) as u32;
         let fall = coef(DETECTOR_FALL_MS, rate);
         let (mut most_reduction, mut most_level, mut most_out) = (0.0f32, 0.0f32, 0.0f32);
@@ -142,7 +149,7 @@ impl Dsp for Compressor {
             self.lines[1].push(*r);
             let mut level = [0.0f32; 2];
             for c in 0..2 {
-                let mut d = self.lines[c].tap(self.latency - ahead);
+                let mut d = self.lines[c].tap(latency - ahead);
                 if sc_on {
                     for f in &mut self.sc[c] {
                         d = f.highpass(d);
@@ -183,7 +190,7 @@ impl Dsp for Compressor {
                 // Second stage: attack only (the soft onset); releases follow the first stage.
                 let s1 = self.stage[c];
                 self.reduction[c] = if s1 < self.reduction[c] { s1 + attack * (self.reduction[c] - s1) } else { s1 };
-                let audio = self.lines[c].tap(self.latency);
+                let audio = self.lines[c].tap(latency);
                 let wet = audio * db_to_gain(self.reduction[c] + makeup);
                 out[c] = audio + mix * (wet - audio);
             }
@@ -218,10 +225,14 @@ mod tests {
         p
     }
 
+    fn lat(p: &[f32]) -> usize {
+        lookahead_samples(p, RATE)
+    }
+
     fn run(p: &[f32], l: &mut [f32], r: &mut [f32]) {
         let mut dsp = Compressor::new(RATE);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: lat(p) as u32 };
         for start in (0..l.len()).step_by(256) {
             let end = (start + 256).min(l.len());
             dsp.process(p, &mut l[start..end], &mut r[start..end], &ctx);
@@ -259,7 +270,7 @@ mod tests {
         let dry = l.clone();
         run(&p, &mut l, &mut r);
         let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
-        let n = latency_samples(RATE) as usize;
+        let n = lat(&p);
         let gain = db(rms(&l[40000..47000])) - db(rms(&dry[40000 - n..47000 - n]));
         // RMS of the sine is -9 dB: 21 dB over, 2/3 of it removed.
         assert!((gain + 14.0).abs() < 0.6, "RMS gain {gain:.2}");
@@ -280,7 +291,7 @@ mod tests {
         }
         let (mut l, mut r) = (input.clone(), input.clone());
         run(p, &mut l, &mut r);
-        let n = latency_samples(RATE) as usize;
+        let n = lat(p);
         (0..len).map(|i| if i >= n { db(l[i]) - db(input[i - n]) } else { 0.0 }).collect()
     }
 
@@ -289,7 +300,7 @@ mod tests {
         // Measured on the reference compressor in miniplay's host (10 ms / 100 ms): 63 % of the
         // attack after 25 ms (two stages), of the release after 159 ms (a hold, then Release).
         let p = params(&[(param::THRESHOLD, -30.0), (param::RATIO, 20.0), (param::KNEE, 0.0), (param::ATTACK, 10.0), (param::RELEASE, 100.0)]);
-        let n = latency_samples(RATE) as usize;
+        let n = lat(&p);
         let trace = gain_trace(&p, &[(0, -40.0), (12000, -10.0), (36000, -35.0)], 72000);
         let attack = time_constant(&trace[..36000 + n], 12000 + n) as f32 / 48.0;
         let release = time_constant(&trace, 36000 + n) as f32 / 48.0;
@@ -325,7 +336,7 @@ mod tests {
         let base = [(param::THRESHOLD, -30.0), (param::RATIO, 20.0), (param::KNEE, 0.0), (param::ATTACK, 1.0), (param::RELEASE, 100.0)];
         let fixed = params(&base);
         let auto = params(&[base.as_slice(), &[(param::AUTO_RELEASE, 1.0)]].concat());
-        let n = latency_samples(RATE) as usize;
+        let n = lat(&fixed);
         let release = |p: &[f32], over: f32| time_constant(&gain_trace(p, &[(0, -30.0 + over), (24000, -40.0)], 96000), 24000 + n) as f32;
         let (shallow, deep) = (release(&auto, 3.0), release(&auto, 20.0));
         assert!(deep > shallow * 1.8, "auto: deep {deep}, shallow {shallow}");
@@ -335,32 +346,34 @@ mod tests {
     }
 
     #[test]
-    fn lookahead_catches_the_step_and_the_latency_is_exact() {
-        // No reduction: the output is the input, 10 ms late.
-        let p = params(&[(param::THRESHOLD, 0.0)]);
-        let (mut l, mut r) = (vec![0.0; 2000], vec![0.0; 2000]);
-        l[0] = 0.5;
-        r[0] = 0.5;
-        run(&p, &mut l, &mut r);
-        assert_eq!(l.iter().position(|v| v.abs() > 0.1), Some(latency_samples(RATE) as usize));
-        assert_eq!(MiniCompressor::latency(RATE), 480);
-        // Bypassed, the dry signal keeps the same delay, so switching bypass never jumps in time.
-        let shared = mini_plug::Shared::new(&crate::PARAMS);
-        shared.params.set(shared.bypass_index(), 1.0);
-        let mut engine = mini_plug::mini_core::Engine::<Compressor>::new(&shared, RATE, 256, MiniCompressor::latency(RATE));
-        let (mut l, mut r) = (vec![0.0; 1024], vec![0.0; 1024]);
-        l[0] = 0.5;
-        r[0] = 0.5;
-        engine.process(&shared, &mut l, Some(&mut r), 120.0);
-        assert_eq!(l.iter().position(|v| v.abs() > 0.1), Some(480), "bypassed");
+    fn lookahead_is_the_latency_and_catches_the_step() {
+        // No reduction: the output is the input, as late as Lookahead (0 and 5 ms).
+        for (ms, want) in [(0.0, 0usize), (5.0, 240)] {
+            let p = params(&[(param::THRESHOLD, 0.0), (param::LOOKAHEAD, ms)]);
+            assert_eq!(MiniCompressor::latency(&p, RATE) as usize, want);
+            let (mut l, mut r) = (vec![0.0; 2000], vec![0.0; 2000]);
+            l[0] = 0.5;
+            r[0] = 0.5;
+            run(&p, &mut l, &mut r);
+            assert_eq!(l.iter().position(|v| v.abs() > 0.1), Some(want), "{ms} ms");
+            // Bypassed, the dry signal keeps the same delay, so switching bypass never jumps.
+            let shared = mini_plug::Shared::new(&crate::PARAMS);
+            shared.params.set(param::LOOKAHEAD, crate::PARAMS[param::LOOKAHEAD].to_normalized(ms));
+            shared.params.set(shared.bypass_index(), 1.0);
+            let mut engine = mini_plug::mini_core::Engine::<Compressor>::new(&shared, RATE, 256, want as u32);
+            let (mut l, mut r) = (vec![0.0; 1024], vec![0.0; 1024]);
+            l[0] = 0.5;
+            r[0] = 0.5;
+            engine.process(&shared, &mut l, Some(&mut r), 120.0);
+            assert_eq!(l.iter().position(|v| v.abs() > 0.1), Some(want), "bypassed at {ms} ms");
+        }
         // With 5 ms lookahead and a 1 ms attack the reduction is in place when the step plays.
         let p = params(&[(param::THRESHOLD, -30.0), (param::RATIO, 20.0), (param::KNEE, 0.0), (param::ATTACK, 1.0), (param::LOOKAHEAD, 5.0)]);
-        let n = latency_samples(RATE) as usize;
         let trace = gain_trace(&p, &[(0, -40.0), (12000, -10.0)], 24000);
         let full = trace[23999];
-        assert!(trace[12000 + n] < full * 0.95, "at the step: {} of {full}", trace[12000 + n]);
+        assert!(trace[12000 + lat(&p)] < full * 0.95, "at the step: {} of {full}", trace[12000 + lat(&p)]);
         let none = params(&[(param::THRESHOLD, -30.0), (param::RATIO, 20.0), (param::KNEE, 0.0), (param::ATTACK, 1.0)]);
-        assert!(gain_trace(&none, &[(0, -40.0), (12000, -10.0)], 24000)[12000 + n] > full * 0.1);
+        assert!(gain_trace(&none, &[(0, -40.0), (12000, -10.0)], 24000)[12000] > full * 0.1);
     }
 
     #[test]

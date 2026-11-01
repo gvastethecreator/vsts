@@ -57,9 +57,10 @@ pub trait Plugin: 'static {
         0
     }
 
-    /// Samples of latency. It must stay fixed for a sample rate: changing it would need a host
-    /// restart, so a plugin with variable lookahead reports its longest one.
-    fn latency(_sample_rate: f32) -> u32 {
+    /// Samples of latency for the current plain values. The engine keeps the value it was
+    /// activated with; when the parameters ask for another one, the wrappers ask the host for a
+    /// restart (CLAP request_restart, VST3 restartComponent with kLatencyChanged).
+    fn latency(_params: &[f32], _sample_rate: f32) -> u32 {
         0
     }
 
@@ -72,6 +73,13 @@ pub(crate) fn current_tail<P: Plugin>(shared: &Shared) -> u32 {
     let n = shared.defs.len().min(values.len());
     shared.plain_values(&mut values[..n]);
     P::tail(&values[..n], shared.sample_rate())
+}
+
+pub(crate) fn current_latency<P: Plugin>(shared: &Shared, sample_rate: f32) -> u32 {
+    let mut values = [0.0f32; 64];
+    let n = shared.defs.len().min(values.len());
+    shared.plain_values(&mut values[..n]);
+    P::latency(&values[..n], sample_rate)
 }
 
 /// The frame closure for an editor of `P`.

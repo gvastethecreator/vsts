@@ -32,8 +32,9 @@ EQ, saturation and chorus/flanger. Windows x64.
 - `Plugin::PRESETS` and `Plugin::CARD` follow spec 54 (presets, rack card knobs).
 - `Dsp::new` allocates; `process` never does. Per-sample smoothing; all times in samples from the
   sample rate. The engine sets flush-to-zero for each callback.
-- Report latency with `Plugin::latency` when there is any; it stays fixed per sample rate (the engine delays
-  the bypass path by it). Report a tail when output outlasts input.
+- Report latency with `Plugin::latency(params, rate)`. The engine keeps the latency it was activated with
+  (`Ctx::latency`, also the bypass delay); when the parameters want another one the wrappers ask the host
+  for a restart. Report a tail when output outlasts input.
 
 ## Sound references
 
@@ -114,9 +115,11 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
   attack stages (a soft onset) and one release stage. Auto Release stretches the release up to
   5 × as the reduction reaches 12 dB (program-dependent). Auto Makeup gives back the reduction at
   -12 dB. Hold and stages follow measurements of kHs Compressor.
-- Latency: always 10 ms (480 samples at 48 kHz), the longest Lookahead. Lookahead only sets how
-  far ahead the detector listens, so changing it never needs a host restart. Bypass keeps the
-  same delay.
+- Latency: Lookahead (0 to 10 ms). A new Lookahead asks the host for a restart (CLAP
+  request_restart, VST3 restartComponent with kLatencyChanged); until the host restarts, the
+  engine keeps its old latency and the detector looks ahead by at most that much. Bypass keeps
+  the same delay. Checked in miniplay's host (lado-fx at dcbbd04): 0, 5, 10, 0 ms report 0, 240,
+  480, 0 frames in CLAP and VST3; smoke and chain-smoke pass.
 - Measured against (tests in `plugins/mini-compressor/src/dsp.rs`):
 
 | Target | Published value | mini compressor |
@@ -126,7 +129,7 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 | Clean bass under reduction | kHs: -84 dB THD on a -6 dB, 100 Hz sine with 10 dB of reduction | below -70 dB in the test (-164 dB measured); before the hold it was -47 dB |
 | Static curve against kHs | Same settings, 1 kHz sine sweep from -40 to 0 dB | within 0.7 dB; kHs has a small knee above the threshold (about 1.3 dB) |
 | Program-dependent release | VCA bus "auto" release: slower after deep reduction | Auto: recovery from 19 dB is over 1.8 × slower than from 3 dB; fixed: the same |
-| Lookahead | The reduction is in place when the transient arrives; the latency is reported | 5 ms lookahead: over 95 % of the reduction at the step; latency exact, also when bypassed |
+| Lookahead | The reduction is in place when the transient arrives; the latency is reported | 5 ms lookahead: over 95 % of the reduction at the step; latency equals Lookahead (0 and 5 ms), also when bypassed |
 | Stereo link | Linked channels get the same reduction | 100 %: same dB on both; 0 %: each on its own |
 | Auto Makeup | Loudness stays the same while Threshold moves | a -12 dB signal comes out within 0.05 dB at thresholds -30, -20 and -10 |
 

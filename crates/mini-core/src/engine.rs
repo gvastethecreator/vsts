@@ -15,6 +15,8 @@ pub struct Ctx<'a> {
     pub telemetry: &'a Telemetry,
     /// The editor's listening state ([`crate::Shared::audition`]).
     pub audition: u32,
+    /// The latency (samples) the engine was activated with; the DSP must delay by exactly this.
+    pub latency: u32,
 }
 
 /// A plugin's audio processor. `process` gets every parameter's plain value in definition order
@@ -81,7 +83,7 @@ impl<D: Dsp> Engine<D> {
         self.output.set(output);
         let telemetry = &shared.telemetry;
         let audition = shared.audition.load(Ordering::Relaxed);
-        let ctx = Ctx { tempo: if tempo.is_finite() && tempo > 0.0 { tempo } else { 120.0 }, telemetry, audition };
+        let ctx = Ctx { tempo: if tempo.is_finite() && tempo > 0.0 { tempo } else { 120.0 }, telemetry, audition, latency: self.latency as u32 };
         let feed = shared.editor_open.load(Ordering::Relaxed);
         let chunk = self.mono.len();
         let mut start = 0;

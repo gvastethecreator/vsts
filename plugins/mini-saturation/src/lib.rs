@@ -71,7 +71,7 @@ impl Plugin for MiniSaturation {
     type Dsp = Saturation;
     type View = View;
 
-    fn latency(_rate: f32) -> u32 {
+    fn latency(_params: &[f32], _rate: f32) -> u32 {
         dsp::latency_samples()
     }
 

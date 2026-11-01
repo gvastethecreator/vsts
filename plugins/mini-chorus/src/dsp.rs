@@ -245,7 +245,7 @@ mod tests {
 
     fn run(p: &[f32], l: &mut [f32], r: &mut [f32], telemetry: &Telemetry, mut each: impl FnMut(usize, &Telemetry)) {
         let mut dsp = Chorus::new(RATE);
-        let ctx = Ctx { tempo: 120.0, telemetry, audition: 0 };
+        let ctx = Ctx { tempo: 120.0, telemetry, audition: 0, latency: 0 };
         for start in (0..l.len()).step_by(64) {
             let end = (start + 64).min(l.len());
             dsp.process(p, &mut l[start..end], &mut r[start..end], &ctx);
@@ -315,7 +315,7 @@ mod tests {
     fn delay_moves_glide_without_clicks() {
         let mut dsp = Chorus::new(RATE);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: 0 };
         let mut p = params(&[(param::MIX, 100.0), (param::VOICES, 0.0), (param::DEPTH, 0.0)]);
         let (mut largest, mut prev, mut prev2) = (0.0f32, 0.0f32, 0.0f32);
         for block in 0..600 {

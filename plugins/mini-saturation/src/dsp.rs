@@ -465,7 +465,7 @@ mod tests {
     fn run(p: &[f32], input: &[f32]) -> Vec<f32> {
         let mut dsp = Saturation::new(RATE);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: 0 };
         let (mut l, mut r) = (input.to_vec(), input.to_vec());
         for start in (0..l.len()).step_by(256) {
             let end = (start + 256).min(l.len());
@@ -555,7 +555,7 @@ mod tests {
             let centroid = out.iter().enumerate().map(|(i, v)| i as f32 * v * v).sum::<f32>() / energy;
             assert!((centroid - latency_samples() as f32).abs() <= 0.55, "mode {os}: centroid {centroid}");
         }
-        assert_eq!(MiniSaturation::latency(48000.0), latency_samples());
+        assert_eq!(MiniSaturation::latency(&[], 48000.0), latency_samples());
     }
 
     #[test]
@@ -586,7 +586,7 @@ mod cpu {
     fn cpu() {
         let rate = 48000.0;
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: 0 };
         for os in 0..4 {
             let mut p: Vec<f32> = crate::MiniSaturation::PARAMS.iter().map(|d| d.default).collect();
             p[param::OVERSAMPLING] = os as f32;

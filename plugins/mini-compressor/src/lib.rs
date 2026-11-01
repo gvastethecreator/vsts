@@ -86,8 +86,8 @@ impl Plugin for MiniCompressor {
     type Dsp = Compressor;
     type View = View;
 
-    fn latency(rate: f32) -> u32 {
-        dsp::latency_samples(rate)
+    fn latency(params: &[f32], rate: f32) -> u32 {
+        dsp::lookahead_samples(params, rate) as u32
     }
 
     fn editor(view: &mut View, kit: &Kit, ui: &mut egui::Ui) {

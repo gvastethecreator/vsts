@@ -477,7 +477,7 @@ mod tests {
     fn run(p: &[f32], l: &mut [f32], r: &mut [f32], rate: f32, audition: u32) {
         let mut dsp = Eq::new(rate);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition, latency: 0 };
         for start in (0..l.len()).step_by(128) {
             let end = (start + 128).min(l.len());
             dsp.process(p, &mut l[start..end], &mut r[start..end], &ctx);
@@ -563,7 +563,7 @@ mod tests {
         let rate = 48000.0;
         let mut dsp = Eq::new(rate);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: 0 };
         let mut p = params(&[(band_param(2, param::GAIN), 12.0), (band_param(2, param::Q), 3.0)]);
         let (mut largest, mut prev, mut prev2, mut at) = (0.0f32, 0.0f32, 0.0f32, 0usize);
         for block in 0..600 {

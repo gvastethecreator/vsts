@@ -69,7 +69,7 @@ pub fn run<P: Plugin>() {
     let rate = 48000.0;
     shared.set_sample_rate(rate);
     let block = 480;
-    let mut engine = Engine::<P::Dsp>::new(&shared, rate, block, P::latency(rate));
+    let mut engine = Engine::<P::Dsp>::new(&shared, rate, block, crate::current_latency::<P>(&shared, rate));
     let mut signal = TestSignal { n: 0, rate, noise: 0x1234_5678 };
     let (mut left, mut right) = (vec![0.0; block], vec![0.0; block]);
     let mut feed = move |shared: &Shared, frames: usize| {

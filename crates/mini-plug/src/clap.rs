@@ -8,7 +8,7 @@ use std::ffi::{c_char, c_void, CStr};
 use std::marker::PhantomData;
 use std::mem::size_of;
 use std::ptr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub use clap_sys as sys;
@@ -32,7 +32,7 @@ use mini_core::{Engine, Kind, ParamDef, Shared};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::events::{Change, Changes};
-use crate::{current_tail, editor_frame, Plugin, VENDOR};
+use crate::{current_latency, current_tail, editor_frame, Plugin, VENDOR};
 
 fn to_clap(def: &ParamDef, normalized: f32) -> f64 {
     match def.kind {
@@ -167,6 +167,9 @@ struct Instance<P: Plugin> {
     /// Locked by the audio thread; activation never overlaps processing.
     engine: Mutex<Option<Engine<P::Dsp>>>,
     tail: AtomicU32,
+    /// The latency the engine was activated with, and whether a restart is already asked.
+    latency: AtomicU32,
+    restart_asked: AtomicBool,
     audio_ports: clap_plugin_audio_ports,
     ports_config: clap_plugin_audio_ports_config,
     params: clap_plugin_params,
@@ -203,6 +206,8 @@ impl<P: Plugin> Instance<P> {
             main: Mutex::new(Main { sample_rate: 48000.0, channels: 2, window: None, scale: 1.0 }),
             engine: Mutex::new(None),
             tail: AtomicU32::new(0),
+            latency: AtomicU32::new(0),
+            restart_asked: AtomicBool::new(false),
             audio_ports: clap_plugin_audio_ports { count: Some(ports_count), get: Some(ports_get::<P>) },
             ports_config: clap_plugin_audio_ports_config { count: Some(configs_count), get: Some(configs_get), select: Some(configs_select::<P>) },
             params: clap_plugin_params {
@@ -306,6 +311,17 @@ impl<P: Plugin> Instance<P> {
         }
     }
 
+    /// Asks for a restart when the parameters want another latency (request_restart is
+    /// thread-safe); the host reactivates and reads the new latency.
+    unsafe fn check_latency(&self) {
+        let now = current_latency::<P>(&self.shared, self.shared.sample_rate());
+        if now != self.latency.load(Ordering::Relaxed) && !self.restart_asked.swap(true, Ordering::Relaxed) {
+            if let Some(restart) = self.host.as_ref().and_then(|h| h.request_restart) {
+                restart(self.host);
+            }
+        }
+    }
+
     /// Tells the host when the tail length changed (CLAP allows this from the audio thread).
     unsafe fn check_tail(&self) {
         let tail = current_tail::<P>(&self.shared);
@@ -334,7 +350,10 @@ unsafe extern "C" fn activate<P: Plugin>(plugin: *const clap_plugin, sample_rate
     let mut main = this.main();
     main.sample_rate = sample_rate as f32;
     this.shared.set_sample_rate(sample_rate as f32);
-    *this.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(Engine::new(&this.shared, main.sample_rate, max.max(1) as usize, P::latency(main.sample_rate)));
+    let latency = current_latency::<P>(&this.shared, main.sample_rate);
+    this.latency.store(latency, Ordering::Relaxed);
+    this.restart_asked.store(false, Ordering::Relaxed);
+    *this.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(Engine::new(&this.shared, main.sample_rate, max.max(1) as usize, latency));
     this.tail.store(current_tail::<P>(&this.shared), Ordering::Relaxed);
     true
 }
@@ -394,6 +413,7 @@ unsafe extern "C" fn process<P: Plugin>(plugin: *const clap_plugin, process: *co
     let [left, right] = slices;
     changes.render(&this.shared, engine, left, (channels == 2).then_some(right), tempo);
     this.check_tail();
+    this.check_latency();
     CLAP_PROCESS_CONTINUE
 }
 
@@ -586,7 +606,7 @@ unsafe extern "C" fn state_load<P: Plugin>(plugin: *const clap_plugin, stream: *
 // ------------------------------------------------------------------ latency
 
 unsafe extern "C" fn latency_get<P: Plugin>(plugin: *const clap_plugin) -> u32 {
-    P::latency(Instance::<P>::from(plugin).shared.sample_rate())
+    Instance::<P>::from(plugin).latency.load(Ordering::Relaxed)
 }
 
 // ------------------------------------------------------------------ tail

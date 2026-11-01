@@ -17,7 +17,7 @@ use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use crate::events::{Change, Changes};
-use crate::{current_tail, editor_frame, Plugin, VENDOR, VERSION};
+use crate::{current_latency, current_tail, editor_frame, Plugin, VENDOR, VERSION};
 
 fn tuid(bytes: [u8; 16]) -> TUID {
     bytes.map(|b| b as std::ffi::c_char)
@@ -160,9 +160,27 @@ struct Main {
     max_block: usize,
     channels: usize,
     handler: Option<ComPtr<IComponentHandler>>,
+    /// The latency the engine was activated with, and whether a restart is already asked.
+    latency: u32,
+    restart_asked: bool,
 }
 
 unsafe impl Send for Main {}
+
+/// Main or UI thread: asks the host to restart when the parameters want another latency.
+fn check_latency<P: Plugin>(shared: &Shared, main: &Mutex<Main>) {
+    let mut m = lock(main);
+    let now = current_latency::<P>(shared, m.sample_rate);
+    if now == m.latency || m.restart_asked {
+        return;
+    }
+    m.restart_asked = true;
+    let handler = m.handler.clone();
+    drop(m);
+    if let Some(h) = handler {
+        unsafe { h.restartComponent(RestartFlags_::kLatencyChanged as int32) };
+    }
+}
 
 pub struct Component<P: Plugin> {
     shared: Arc<Shared>,
@@ -176,7 +194,7 @@ impl<P: Plugin> Component<P> {
     fn new() -> Self {
         Self {
             shared: Arc::new(Shared::new(P::PARAMS)),
-            main: Arc::new(Mutex::new(Main { sample_rate: 48000.0, max_block: 1024, channels: 2, handler: None })),
+            main: Arc::new(Mutex::new(Main { sample_rate: 48000.0, max_block: 1024, channels: 2, handler: None, latency: 0, restart_asked: false })),
             engine: Mutex::new(None),
         }
     }
@@ -237,8 +255,10 @@ impl<P: Plugin> IComponentTrait for Component<P> {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
-        let main = lock(&self.main);
-        *lock(&self.engine) = (state != 0).then(|| Engine::new(&self.shared, main.sample_rate, main.max_block, P::latency(main.sample_rate)));
+        let mut main = lock(&self.main);
+        main.latency = current_latency::<P>(&self.shared, main.sample_rate);
+        main.restart_asked = false;
+        *lock(&self.engine) = (state != 0).then(|| Engine::new(&self.shared, main.sample_rate, main.max_block, main.latency));
         kResultOk
     }
 
@@ -254,6 +274,7 @@ impl<P: Plugin> IComponentTrait for Component<P> {
             bytes.extend_from_slice(&buf[..read as usize]);
         }
         self.shared.load_state(&String::from_utf8_lossy(&bytes));
+        check_latency::<P>(&self.shared, &self.main);
         kResultOk
     }
 
@@ -296,7 +317,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
     }
 
     unsafe fn getLatencySamples(&self) -> uint32 {
-        P::latency(lock(&self.main).sample_rate)
+        current_latency::<P>(&self.shared, lock(&self.main).sample_rate)
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -451,6 +472,7 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
     unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
         let Some(i) = self.index(id) else { return kInvalidArgument };
         self.shared.params.set(i, value as f32);
+        check_latency::<P>(&self.shared, &self.main);
         kResultOk
     }
 
@@ -498,6 +520,8 @@ pub struct View<P> {
 /// plug frame for resizes.
 struct Handler {
     handler: Option<ComPtr<IComponentHandler>>,
+    /// Runs after each finished edit: a restart request when the latency should change.
+    check: Box<dyn Fn()>,
     frame: Option<ComPtr<IPlugFrame>>,
     view: *mut IPlugView,
     scale: f32,
@@ -520,6 +544,7 @@ impl mini_ui::HostEdits for Handler {
         if let Some(h) = &self.handler {
             unsafe { h.endEdit(index as u32) };
         }
+        (self.check)();
     }
 
     fn resize(&self, width: u32, height: u32) -> bool {
@@ -541,7 +566,9 @@ impl<P: Plugin> View<P> {
         let scale = self.scale();
         let frame = lock(&self.state).frame.clone();
         let handler = lock(&self.main).handler.clone();
-        let handler = Handler { handler, frame, view: self.this.load(Ordering::Relaxed), scale };
+        let (shared, main) = (self.shared.clone(), self.main.clone());
+        let check: Box<dyn Fn()> = Box::new(move || check_latency::<P>(&shared, &main));
+        let handler = Handler { handler, check, frame, view: self.this.load(Ordering::Relaxed), scale };
         let frame = editor_frame::<P>(self.shared.clone(), Box::new(handler));
         mini_ui::open(parent, P::INFO.name_str(), self.scale(), self.shared.clone(), frame)
     }

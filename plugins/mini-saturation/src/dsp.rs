@@ -122,50 +122,80 @@ fn halfband(n: usize) -> Vec<f64> {
     h
 }
 
-/// Small ring of past values.
+/// Ring of the last `len` values, stored twice so the window is one contiguous slice (no modulo
+/// per tap, and the dot products vectorize).
 #[derive(Clone)]
-struct History {
-    data: Vec<f64>,
-    pos: usize,
+struct Ring {
+    buf: Vec<f32>,
+    len: usize,
+    w: usize,
 }
 
-impl History {
+impl Ring {
     fn new(len: usize) -> Self {
-        Self { data: vec![0.0; len.max(1)], pos: 0 }
+        Self { buf: vec![0.0; 2 * len.max(1)], len: len.max(1), w: 0 }
     }
     #[inline]
-    fn push(&mut self, x: f64) {
-        self.pos = (self.pos + 1) % self.data.len();
-        self.data[self.pos] = x;
+    fn push(&mut self, x: f32) {
+        self.buf[self.w] = x;
+        self.buf[self.w + self.len] = x;
+        self.w += 1;
+        if self.w == self.len {
+            self.w = 0;
+        }
+    }
+    /// The last `len` values, oldest first.
+    #[inline]
+    fn window(&self) -> &[f32] {
+        &self.buf[self.w..self.w + self.len]
     }
     /// The value pushed `ago` pushes back (0 = the latest).
     #[inline]
-    fn ago(&self, ago: usize) -> f64 {
-        self.data[(self.pos + self.data.len() - ago) % self.data.len()]
+    fn ago(&self, ago: usize) -> f32 {
+        self.buf[self.w + self.len - 1 - ago]
     }
     fn clear(&mut self) {
-        self.data.fill(0.0);
+        self.buf.fill(0.0);
     }
+}
+
+/// Dot product with eight running sums (lengths are multiples of 8), so it vectorizes.
+#[inline]
+fn dot(c: &[f32], w: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    for (cc, ww) in c.chunks_exact(8).zip(w.chunks_exact(8)) {
+        for k in 0..8 {
+            acc[k] += cc[k] * ww[k];
+        }
+    }
+    acc.iter().sum()
 }
 
 /// One 2x stage for one channel: a polyphase interpolator and a polyphase decimator.
 #[derive(Clone)]
 struct Stage {
-    /// h[2i]: the even taps (the odd-offset ones from the center, which is odd).
-    even: Vec<f64>,
+    /// h[2i], the nonzero branch (symmetric, so window order needs no reversal), zero-padded at
+    /// the old end to a multiple of 8.
+    even: Vec<f32>,
+    /// The same taps doubled, for the interpolator's gain of 2.
+    even2: Vec<f32>,
     /// (c - 1) / 2: the pure-delay branch.
     half: usize,
-    up: History,
-    down_odd: History,
-    down_even: History,
+    up: Ring,
+    down_odd: Ring,
+    down_even: Ring,
 }
 
 impl Stage {
     fn new(taps: usize) -> Self {
         let h = halfband(taps);
-        let even: Vec<f64> = h.iter().step_by(2).copied().collect();
+        let branch: Vec<f32> = h.iter().step_by(2).map(|&v| v as f32).collect();
+        let padded = branch.len().div_ceil(8) * 8;
+        let mut even = vec![0.0f32; padded - branch.len()];
+        even.extend(&branch);
+        let even2 = even.iter().map(|v| 2.0 * v).collect();
         let half = ((taps - 1) / 2 - 1) / 2;
-        Self { up: History::new(even.len()), down_odd: History::new(even.len()), down_even: History::new(half + 1), even, half }
+        Self { up: Ring::new(padded), down_odd: Ring::new(padded), down_even: Ring::new(half + 1), even, even2, half }
     }
 
     /// Round-trip delay in samples of the lower rate: c / 2 up, (c - 1) / 2 down (the decimator
@@ -175,18 +205,16 @@ impl Stage {
     }
 
     #[inline]
-    fn up(&mut self, x: f64) -> (f64, f64) {
+    fn up(&mut self, x: f32) -> (f32, f32) {
         self.up.push(x);
-        let y0: f64 = self.even.iter().enumerate().map(|(i, h)| 2.0 * h * self.up.ago(i)).sum();
-        (y0, self.up.ago(self.half))
+        (dot(&self.even2, self.up.window()), self.up.ago(self.half))
     }
 
     #[inline]
-    fn down(&mut self, z0: f64, z1: f64) -> f64 {
+    fn down(&mut self, z0: f32, z1: f32) -> f32 {
         self.down_odd.push(z1);
         self.down_even.push(z0);
-        let branch: f64 = self.even.iter().enumerate().map(|(i, h)| h * self.down_odd.ago(i)).sum();
-        branch + 0.5 * self.down_even.ago(self.half)
+        dot(&self.even, self.down_odd.window()) + 0.5 * self.down_even.ago(self.half)
     }
 
     fn clear(&mut self) {
@@ -245,8 +273,10 @@ struct Channel {
     emphasis: FirstOrder,
     deemphasis: FirstOrder,
     stages: [Stage; 3],
-    pad: History,
+    pad: Ring,
     last: f64,
+    /// The shaper's antiderivative at `last` (ADAA needs it every sample).
+    last_integral: f64,
     fix: [f64; 2],
     dc: OnePole,
     tilt: OnePole,
@@ -287,8 +317,9 @@ impl Dsp for Saturation {
                 emphasis,
                 deemphasis: emphasis.inverse(),
                 stages: std::array::from_fn(|s| Stage::new(STAGE_TAPS[s])),
-                pad: History::new(64),
+                pad: Ring::new(64),
                 last: 0.0,
+                last_integral: 0.0,
                 fix: [0.0; 2],
                 dc,
                 tilt,
@@ -321,6 +352,7 @@ impl Dsp for Saturation {
             ch.pad.clear();
             ch.dry.clear();
             ch.last = 0.0;
+            ch.last_integral = 0.0;
             ch.fix = [0.0; 2];
             ch.low_cut.iter_mut().for_each(OnePole::reset);
             ch.dc.reset();
@@ -395,11 +427,11 @@ impl Dsp for Saturation {
                 if tape {
                     v = ch.emphasis.run(v);
                 }
-                let mut buf = [0.0f64; 8];
-                buf[0] = v;
+                let mut buf = [0.0f32; 8];
+                buf[0] = v as f32;
                 for s in 0..stages {
                     // Each stage needs its input in time order.
-                    let mut next = [0.0f64; 8];
+                    let mut next = [0.0f32; 8];
                     for j in 0..1 << s {
                         let (a, b) = ch.stages[s].up(buf[j]);
                         next[2 * j] = a;
@@ -409,18 +441,21 @@ impl Dsp for Saturation {
                 }
                 for y in buf.iter_mut().take(factor) {
                     ch.pad.push(*y);
-                    let u = g * ch.pad.ago(pad) + bias;
+                    let u = g * ch.pad.ago(pad) as f64 + bias;
                     *y = if stages == 0 {
-                        shape.apply(u) - offset
+                        (shape.apply(u) - offset) as f32
                     } else {
-                        // ADAA, then the 3-tap correction of its cos(w/2) high-frequency loss.
+                        // ADAA (in f64: the difference of antiderivatives cancels), then the 3-tap
+                        // correction of its cos(w/2) high-frequency loss.
+                        let integral = shape.integral(u);
                         let d = u - ch.last;
-                        let shaped = if d.abs() > 1e-6 { (shape.integral(u) - shape.integral(ch.last)) / d } else { shape.apply(0.5 * (u + ch.last)) };
+                        let shaped = if d.abs() > 1e-6 { (integral - ch.last_integral) / d } else { shape.apply(0.5 * (u + ch.last)) };
                         ch.last = u;
+                        ch.last_integral = integral;
                         let s0 = shaped - offset;
                         let out = -ADAA_FIX * s0 + (1.0 + 2.0 * ADAA_FIX) * ch.fix[0] - ADAA_FIX * ch.fix[1];
                         ch.fix = [s0, ch.fix[0]];
-                        out
+                        out as f32
                     };
                 }
                 for s in (0..stages).rev() {
@@ -428,7 +463,7 @@ impl Dsp for Saturation {
                         buf[j] = ch.stages[s].down(buf[2 * j], buf[2 * j + 1]);
                     }
                 }
-                let mut y = buf[0];
+                let mut y = buf[0] as f64;
                 if tape {
                     y = ch.deemphasis.run(y);
                 }

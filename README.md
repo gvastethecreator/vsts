@@ -174,7 +174,8 @@ read-only in miniplay's host (`.scratch/hostcheck`, `params` and `ir` modes) and
 - Default oversampling is 4× (spec 54 said 2×): with heavy drive 2× leaves aliases at -42 dB,
   4× reaches -71 to -75 dB like kHs Distortion. CPU, stereo at 48 kHz, 24 dB of drive, one core
   of a Ryzen 9 3900XT (`cargo test --release -p mini-saturation -- --ignored cpu --nocapture`):
-  Off 1.0 %, 2× 5.7 %, 4× 9.7 %, 8× 14.5 %.
+  Off 0.9 %, 2× 1.5 %, 4× 2.9 %, 8× 5.6 % (the halfbands run in f32 over contiguous windows with
+  eight running sums, and ADAA keeps the last antiderivative; before that, 4× took 9.7 %).
 - Measured against (tests in `plugins/mini-saturation/src/dsp.rs`):
 
 | Target | Published value | mini saturation |

@@ -893,6 +893,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mini-saturation"
+version = "0.1.0"
+dependencies = [
+ "mini-dsp",
+ "mini-plug",
+]
+
+[[package]]
 name = "mini-ui"
 version = "0.1.0"
 dependencies = [

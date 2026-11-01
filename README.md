@@ -143,6 +143,32 @@ measurements, and the check is a unit test.
 | No clicks | Moving or switching a band is smooth | frequency jumps, on/off and type changes on a 300 Hz sine never bend the wave more than the sine itself does |
 | Solo | You hear only the band | a bell's Solo keeps its frequency and drops 4 kHz by more than 15 dB |
 
+### mini saturation
+
+- References by Shape: Tape is soft, symmetric saturation that compresses the highs first, like a
+  tape machine pushed a little; Tube is an asymmetric triode-style curve (even harmonics, a warm
+  low end); Soft Clip and Hard Clip are mastering-style clippers; Fold is a modular-synth
+  wavefolder.
+- Algorithm: a static waveshaper with Bias before it and DC removal after it. Shapes: tanh;
+  tanh above zero and e^x - 1 below; a cubic soft clipper; a hard clamp; a sine folder. Tape adds
+  a +6 dB pre-emphasis above 4 kHz before the shaper and its exact inverse after it. Oversampling
+  (Off, 2×, 4×, 8×) uses linear-phase polyphase halfband FIR stages (95, 23 and 15 taps, Kaiser
+  window) with first-order antiderivative antialiasing (ADAA) on the shaper and a 3-tap
+  correction of ADAA's high-frequency loss. Tone is a ±6 dB tilt around 1 kHz. Auto Gain matches
+  the RMS of a -12 dBFS test sine.
+- Latency: always 54 samples, the 8× chain rounded up; the other modes pad to it, so the latency
+  never changes and Mix stays aligned.
+- Measured against (tests in `plugins/mini-saturation/src/dsp.rs`):
+
+| Target | Published value | mini saturation |
+|---|---|---|
+| Symmetry and harmonics | A symmetric curve makes only odd harmonics; asymmetry (tube, bias) adds even ones | Tape, Soft and Hard: even harmonics below -70 dB; Tube and biased Tape: 2nd harmonic above -30 dB; no DC left |
+| Aliasing | Harmonics above Nyquist fold back unless oversampled | hard-clipped 5 kHz sine at 36 dB: worst alias -14 dB Off, -48 dB at 4×, -71 dB at 8× |
+| Auto Gain | Drive changes the color more than the loudness | every shape within 0.5 dB of the input RMS from 0 to 36 dB of drive |
+| Clean to dirty | A quiet signal through little drive stays clean | -40 dBFS at 0 dB drive: harmonics below -70 dB |
+| Fixed latency | Reported once, the same in every mode | the impulse lands on the reported 54 samples in all four modes |
+| Tone | A tilt around 1 kHz | ±100 %: more than 5 dB up at one end and down at the other; 0 % flat |
+
 ## Notes
 
 Dependency licenses, checked before use:

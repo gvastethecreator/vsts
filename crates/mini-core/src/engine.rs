@@ -13,6 +13,8 @@ pub struct Ctx<'a> {
     /// Host tempo in beats per minute (120 when the host gives none).
     pub tempo: f32,
     pub telemetry: &'a Telemetry,
+    /// The editor's listening state ([`crate::Shared::audition`]).
+    pub audition: u32,
 }
 
 /// A plugin's audio processor. `process` gets every parameter's plain value in definition order
@@ -78,7 +80,8 @@ impl<D: Dsp> Engine<D> {
         self.bypass.set(bypass);
         self.output.set(output);
         let telemetry = &shared.telemetry;
-        let ctx = Ctx { tempo: if tempo.is_finite() && tempo > 0.0 { tempo } else { 120.0 }, telemetry };
+        let audition = shared.audition.load(Ordering::Relaxed);
+        let ctx = Ctx { tempo: if tempo.is_finite() && tempo > 0.0 { tempo } else { 120.0 }, telemetry, audition };
         let feed = shared.editor_open.load(Ordering::Relaxed);
         let chunk = self.mono.len();
         let mut start = 0;

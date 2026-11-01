@@ -66,6 +66,9 @@ pub struct Shared {
     pub telemetry: Telemetry,
     /// Set while an editor is open; the audio thread only feeds telemetry then.
     pub editor_open: AtomicBool,
+    /// Editor-only listening state (the EQ's Solo band, 0 = none). Never saved or automated;
+    /// cleared when the editor closes.
+    pub audition: AtomicU32,
     theme: AtomicU8,
     surface: AtomicU8,
     /// Logical editor size, width << 16 | height (0 = never set).
@@ -82,6 +85,7 @@ impl Shared {
             params: Params::new(defs),
             telemetry: Telemetry::default(),
             editor_open: AtomicBool::new(false),
+            audition: AtomicU32::new(0),
             theme: AtomicU8::new(0),
             surface: AtomicU8::new(2),
             editor_size: AtomicU32::new(0),

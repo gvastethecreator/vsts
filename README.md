@@ -121,6 +121,28 @@ measurements, and the check is a unit test.
 | Stereo link | Linked channels get the same reduction | 100 %: same dB on both; 0 %: each on its own |
 | Auto Makeup | Loudness stays the same while Threshold moves | a -12 dB signal comes out within 0.05 dB at thresholds -30, -20 and -10 |
 
+### mini EQ
+
+- Reference: a modern digital parametric EQ that matches the curve of an analog EQ (no
+  "cramped" bells near Nyquist), with the wide, musical shelves of classic console EQs.
+- Algorithm: six minimum-phase bands designed as matched biquads (M. Vicanek, *Matched Second
+  Order Digital Filters*, 2016): poles by impulse invariance from the analog poles, zeros chosen
+  so the magnitude equals the analog one at DC, Nyquist and the band frequency. Cuts of a bell or
+  shelf are the exact reciprocal of the boost (better poles). Low cuts keep a true double zero
+  at DC, notches keep their zeros on the unit circle. Cuts are 12, 24 or 48 dB/oct (Butterworth
+  sections, Q on the last). Coefficients and state are f64. Frequency, gain and Q glide;
+  turning a band on or off, or changing its type, fades it out and in with a raised cosine.
+  Scale multiplies every gain. Solo (editor only, never saved) plays the band's region.
+- Measured against (tests in `plugins/mini-eq/src/dsp.rs`):
+
+| Target | Published value | mini EQ |
+|---|---|---|
+| No cramping near Nyquist | A cookbook (bilinear) bell at 15 kHz, +12 dB, Q 1 misses the analog curve by 7.2 dB at 44.1 kHz | within 1.2 dB at 44.1 kHz and 0.3 dB at 96 kHz, boost and cut, 100 Hz–20 kHz; the peak is exact at both |
+| Analog shapes | Each band type follows its analog prototype | every type and slope within 0.4 dB at 48 kHz (stopbands only need depth); shelves reach their gain; cuts fall at 12, 24 and 48 dB/oct |
+| The curve is the sound | The drawn curve comes from the real coefficients | measured sines match the drawn curve within 0.15 dB at Scale 0, 100 and 200 % |
+| No clicks | Moving or switching a band is smooth | frequency jumps, on/off and type changes on a 300 Hz sine never bend the wave more than the sine itself does |
+| Solo | You hear only the band | a bell's Solo keeps its frequency and drops 4 kHz by more than 15 dB |
+
 ## Notes
 
 Dependency licenses, checked before use:

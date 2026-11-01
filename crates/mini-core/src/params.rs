@@ -25,7 +25,7 @@ pub enum Kind {
     Toggle,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ParamDef {
     /// Key in the saved state. Never change it once released.
     pub key: &'static str,

@@ -188,7 +188,7 @@ mod tests {
     fn run(p: &[f32], l: &mut [f32], r: &mut [f32]) {
         let mut dsp = Compressor::new(RATE);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
         for start in (0..l.len()).step_by(256) {
             let end = (start + 256).min(l.len());
             dsp.process(p, &mut l[start..end], &mut r[start..end], &ctx);

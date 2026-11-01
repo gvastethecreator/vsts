@@ -55,6 +55,8 @@ pub enum Control {
     Synced { time: usize, sync: usize, note: usize, follow: Option<(usize, usize, usize)> },
     /// A segmented row for a short list.
     Steps(usize),
+    /// Room of this width for something the plugin draws itself; [`Kit::groups`] returns its rect.
+    Slot(f32),
 }
 
 /// A titled group of controls. `toggles` sit as LED keys in the heading.
@@ -614,21 +616,28 @@ impl<'a> Kit<'a> {
     pub fn steps(&self, ui: &mut Ui, rect: Rect, index: usize) {
         let def = &self.shared.defs[index];
         let Kind::Choice(_) = def.kind else { return };
-        let options = def.step_labels();
         let current = self.plain(index) as usize;
+        if let Some(i) = self.segments(ui, rect, ui.id().with(def.key), def.step_labels(), current) {
+            self.set(index, def.to_normalized(i as f32));
+        }
+    }
+
+    /// A segmented row of `labels` with `current` lit. Returns the clicked other option.
+    pub fn segments(&self, ui: &mut Ui, rect: Rect, id: egui::Id, labels: &[&str], current: usize) -> Option<usize> {
         let pal = self.pal;
         let p = ui.painter().clone();
         pal.screen(&p, rect);
-        let weights: Vec<f32> = options.iter().map(|o| o.chars().count() as f32 + 3.0).collect();
+        let weights: Vec<f32> = labels.iter().map(|o| o.chars().count() as f32 + 3.0).collect();
         let total: f32 = weights.iter().sum();
         let mut left = rect.left();
-        for (i, option) in options.iter().enumerate() {
+        let mut picked = None;
+        for (i, option) in labels.iter().enumerate() {
             let w = rect.width() * weights[i] / total;
             let cell = Rect::from_min_size(pos2(left, rect.top()), vec2(w, rect.height())).shrink(2.0);
             left += w;
-            let r = ui.interact(cell, ui.id().with((def.key, i)), Sense::click());
+            let r = ui.interact(cell, id.with(i), Sense::click());
             if r.clicked() && i != current {
-                self.set(index, def.to_normalized(i as f32));
+                picked = Some(i);
             }
             if i == current {
                 p.rect_filled(cell, CornerRadius::same(4), pal.accent);
@@ -638,6 +647,12 @@ impl<'a> Kit<'a> {
             let ink = if i == current { crate::on_accent(pal.accent) } else { pal.mute };
             p.text(cell.center(), Align2::CENTER_CENTER, *option, font(11.5), ink);
         }
+        picked
+    }
+
+    /// Width a segmented row of `labels` needs in a group.
+    pub fn segments_width(labels: &[&str]) -> f32 {
+        labels.iter().map(|o| o.chars().count() as f32 * 6.2 + 14.0).sum::<f32>() + 12.0
     }
 
     /// A small key with an LED, for a toggle parameter.
@@ -664,7 +679,7 @@ impl<'a> Kit<'a> {
     fn steps_width(&self, index: usize) -> f32 {
         let def = &self.shared.defs[index];
         match def.kind {
-            Kind::Choice(_) => def.step_labels().iter().map(|o| o.chars().count() as f32 * 6.2 + 14.0).sum::<f32>() + 12.0,
+            Kind::Choice(_) => Self::segments_width(def.step_labels()),
             _ => STEPS_WIDTH,
         }
     }
@@ -678,7 +693,11 @@ impl<'a> Kit<'a> {
     }
 
     fn group_width(&self, g: &Group) -> f32 {
-        let controls: f32 = g.controls.iter().map(|c| if let Control::Steps(i) = c { self.steps_width(*i) } else { self.cell_width() }).sum();
+        let controls: f32 = g.controls.iter().map(|c| match *c {
+            Control::Steps(i) => self.steps_width(i),
+            Control::Slot(w) => w,
+            _ => self.cell_width(),
+        }).sum();
         let title = g.title.chars().count() as f32 * 7.0 + g.toggles.iter().map(|(_, l)| Self::led_width(l) + 6.0).sum::<f32>() + 8.0;
         controls.max(title)
     }
@@ -700,7 +719,9 @@ impl<'a> Kit<'a> {
     }
 
     /// Lays groups left to right, wrapping into a new row when one does not fit.
-    pub fn groups(&self, ui: &mut Ui, rect: Rect, groups: &[Group]) {
+    /// Draws the groups and returns the rects of their [`Control::Slot`]s, in order.
+    pub fn groups(&self, ui: &mut Ui, rect: Rect, groups: &[Group]) -> Vec<Rect> {
+        let mut slots = vec![];
         let pal = self.pal;
         let cell_w = self.cell_width();
         let row_h = self.row_height();
@@ -739,9 +760,14 @@ impl<'a> Kit<'a> {
                         self.steps(ui, r, i);
                         cx += w;
                     }
+                    Control::Slot(w) => {
+                        slots.push(Rect::from_min_size(pos2(cx, y + 22.0), vec2(w - 12.0, self.knob_height())));
+                        cx += w;
+                    }
                 }
             }
         }
+        slots
     }
 
     /// IN/OUT peak meters with fall-off, then the Mix and Output knobs.

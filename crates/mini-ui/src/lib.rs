@@ -92,6 +92,7 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         self.shared.editor_open.store(false, Ordering::Relaxed);
+        self.shared.audition.store(0, Ordering::Relaxed);
         self.handle.close();
     }
 }
@@ -155,6 +156,7 @@ pub fn run_blocking(title: &str, shared: Arc<Shared>, frame: Frame) {
         },
     );
     shared.editor_open.store(false, Ordering::Relaxed);
+    shared.audition.store(0, Ordering::Relaxed);
 }
 
 /// Segoe UI from Windows (miniplay's face, with Spanish accents and symbols); the bundled Inter

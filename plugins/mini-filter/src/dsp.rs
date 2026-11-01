@@ -361,7 +361,7 @@ mod tests {
 
     fn run_at(p: &[f32], l: &mut [f32], r: &mut [f32], rate: f32, telemetry: &Telemetry, mut each: impl FnMut(usize, &Telemetry)) {
         let mut dsp = Filter::new(rate);
-        let ctx = Ctx { tempo: 120.0, telemetry };
+        let ctx = Ctx { tempo: 120.0, telemetry, audition: 0 };
         for start in (0..l.len()).step_by(64) {
             let end = (start + 64).min(l.len());
             dsp.process(p, &mut l[start..end], &mut r[start..end], &ctx);
@@ -445,7 +445,7 @@ mod tests {
         // A 110 Hz sine under a low-pass whose cutoff jumps every block between 300 Hz and 6 kHz.
         let mut dsp = Filter::new(48000.0);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
         let mut p = params(&[(param::SLOPE, 1.0), (param::RESONANCE, 50.0)]);
         let (mut largest, mut prev) = (0.0f32, 0.0f32);
         for block in 0..400 {

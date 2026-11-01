@@ -286,7 +286,7 @@ mod tests {
     fn impulse_response(p: &[f32], rate: f32, seconds: f32) -> (Vec<f32>, Vec<f32>) {
         let mut dsp = Reverb::new(rate);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
         let n = (seconds * rate) as usize;
         let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
         l[0] = 1.0;
@@ -413,7 +413,7 @@ mod tests {
         let p = params(&[(param::MIX, 0.0)]);
         let input: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
         let (mut l, mut r) = (input.clone(), input.clone());
-        dsp.process(&p, &mut l, &mut r, &Ctx { tempo: 120.0, telemetry: &telemetry });
+        dsp.process(&p, &mut l, &mut r, &Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 });
         assert_eq!(l, input);
         assert_eq!(r, input);
     }
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(MiniReverb::tail(&frozen, rate), u32::MAX);
         let mut dsp = Reverb::new(rate);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry };
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 };
         // Play a tone into the open reverb, then freeze: the tail holds, new input stays out.
         let open = params(&[(param::MIX, 100.0)]);
         let (mut l, mut r): (Vec<f32>, Vec<f32>) = ((0..4800).map(|i| (i as f32 * 0.07).sin() * 0.5).collect(), vec![0.0; 4800]);
@@ -455,7 +455,7 @@ mod tests {
             let p = params(&[(param::MIX, 100.0), (param::DUCKING, ducking)]);
             let mut l: Vec<f32> = (0..24000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
             let mut r = l.clone();
-            dsp.process(&p, &mut l, &mut r, &Ctx { tempo: 120.0, telemetry: &telemetry });
+            dsp.process(&p, &mut l, &mut r, &Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0 });
             (l[12000..].iter().map(|v| v * v).sum::<f32>()).sqrt()
         };
         assert!(run(100.0) < run(0.0) * 0.1);

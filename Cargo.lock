@@ -849,6 +849,14 @@ name = "mini-dsp"
 version = "0.1.0"
 
 [[package]]
+name = "mini-filter"
+version = "0.1.0"
+dependencies = [
+ "mini-dsp",
+ "mini-plug",
+]
+
+[[package]]
 name = "mini-plug"
 version = "0.1.0"
 dependencies = [

@@ -559,6 +559,50 @@ impl<'a> Kit<'a> {
         }
     }
 
+    // ------------------------------------------------------------------ live-view gestures
+
+    /// A drag on a live view that edits two parameters at once. `at` turns the pointer position
+    /// into normalized (x, y) values; `None` leaves that axis alone. One undo entry per drag.
+    pub fn drag_xy(&self, ui: &Ui, r: &egui::Response, x: Option<usize>, y: Option<usize>, at: impl Fn(Pos2) -> (f32, f32)) {
+        let axes = [x, y];
+        if r.drag_started() {
+            for i in axes.into_iter().flatten() {
+                self.begin(i);
+            }
+        }
+        if r.dragged() {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                let (vx, vy) = at(pos);
+                for (i, v) in axes.into_iter().zip([vx, vy]) {
+                    if let Some(i) = i {
+                        let v = v.clamp(0.0, 1.0);
+                        if (self.shared.params.get(i) - v).abs() > 1e-6 {
+                            self.perform(i, v);
+                        }
+                    }
+                }
+            }
+        }
+        if r.drag_stopped() {
+            for i in axes.into_iter().flatten() {
+                self.end(i);
+            }
+        }
+    }
+
+    /// The mouse wheel over a live view steps one parameter (Shift for fine steps).
+    pub fn wheel(&self, ui: &Ui, r: &egui::Response, index: usize) {
+        if !r.hovered() {
+            return;
+        }
+        let (scroll, fine, now) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.shift, i.time));
+        if scroll != 0.0 {
+            let unit = if fine { 0.005 } else { 0.03 };
+            let value = (self.shared.params.get(index) + scroll.signum() * unit).clamp(0.0, 1.0);
+            self.step(index, value, now);
+        }
+    }
+
     /// Height a knob cell needs.
     pub fn knob_height(&self) -> f32 {
         self.knob_size + 36.0
@@ -567,7 +611,8 @@ impl<'a> Kit<'a> {
     /// A segmented row for a choice parameter.
     pub fn steps(&self, ui: &mut Ui, rect: Rect, index: usize) {
         let def = &self.shared.defs[index];
-        let Kind::Choice(options) = def.kind else { return };
+        let Kind::Choice(_) = def.kind else { return };
+        let options = def.step_labels();
         let current = self.plain(index) as usize;
         let pal = self.pal;
         let p = ui.painter().clone();
@@ -615,8 +660,9 @@ impl<'a> Kit<'a> {
     }
 
     fn steps_width(&self, index: usize) -> f32 {
-        match self.shared.defs[index].kind {
-            Kind::Choice(options) => options.iter().map(|o| o.chars().count() as f32 * 6.2 + 14.0).sum::<f32>() + 12.0,
+        let def = &self.shared.defs[index];
+        match def.kind {
+            Kind::Choice(_) => def.step_labels().iter().map(|o| o.chars().count() as f32 * 6.2 + 14.0).sum::<f32>() + 12.0,
             _ => STEPS_WIDTH,
         }
     }

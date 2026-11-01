@@ -5,6 +5,7 @@
 pub mod kit;
 pub mod plot;
 pub mod raster;
+pub mod spectrum;
 pub mod theme;
 
 pub use egui_baseview::egui;

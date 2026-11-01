@@ -9,7 +9,7 @@ EQ, saturation and chorus/flanger. Windows x64.
 |---|---|
 | `crates/mini-dsp` | DSP building blocks: smoother, delay line, filters, all-pass, LFO, denormal guard |
 | `crates/mini-core` | Parameters, saved state, audio-to-editor telemetry, block engine with bypass |
-| `crates/mini-ui` | Editor kit: egui-baseview window, miniplay palette (dark/light), knobs, plot helpers, headless renderer |
+| `crates/mini-ui` | Editor kit: egui-baseview window, miniplay palette (dark/light), knobs, plot helpers, spectrum analyzer, headless renderer |
 | `crates/mini-plug` | Our VST3 and CLAP wrappers over the bindings, the `export!` macro, the preview |
 | `plugins/*` | One crate per plugin: DSP, parameter table, editor |
 | `xtask` | `cargo xtask bundle [plugin ...]` lays out `target/bundled/<name>.vst3` and `<name>.clap` |
@@ -75,6 +75,27 @@ measurements, and the check is a unit test.
 | Wow and flutter | Tape echo units specify a few tenths of a percent | peak pitch deviation 0.2–0.8 % at 100 % Modulation |
 | No clicks when Time moves | The head glides (tape) instead of jumping | largest sample step on a 220 Hz sine stays below 0.08 during a 300→520 ms change |
 | Runaway is tamed | Saturation limits self-oscillation | 100 % feedback with Drive stays under full scale |
+
+### mini filter
+
+- Reference: analog synthesizer filters. 12 dB/oct is a state-variable filter (smooth, a little
+  bright); 24 and 48 dB/oct follow the transistor ladder (round, the bass thins as resonance
+  rises). The DJ use follows a club mixer's sweep filter.
+- Algorithm: zero-delay-feedback (topology-preserving) models: a state-variable filter, and a
+  4-pole ladder with a tanh stage in its loop that bounds the resonance. Band-pass, high-pass and
+  notch come from mixing the ladder's stage outputs. 48 dB/oct adds a second, non-resonant
+  4-pole cascade. Drive is a tanh stage before the filter. The cutoff glides in octaves; the LFO
+  moves it by up to ±3 octaves and the envelope follower by up to ±5.
+- Measured against (tests in `plugins/mini-filter/src/dsp.rs`):
+
+| Target | Published value | mini filter |
+|---|---|---|
+| Analog response | A TPT filter is the bilinear transform of its analog circuit (Zavalishin, *The Art of VA Filter Design*) | measured sines match the analog response within 0.5 dB, every type and slope, at 44.1 and 96 kHz |
+| Slopes | 2, 4 and 8 poles: 12, 24 and 48 dB/oct | 12 and 24 within 1.5 dB at 8–16 × the cutoff; 48 is exactly twice the 24 dB drop |
+| Ladder resonance | The peak sits on the cutoff and the passband falls as feedback rises (Moog ladder, 1 / (1 + k)) | peak on the cutoff, over 15 dB above the bass, bass down more than 3 dB at full resonance (half of the loss is given back) |
+| Under control at the top | Ladder saturation limits self-oscillation | full resonance plus 24 dB Drive on a full-scale square stays bounded |
+| No zipper noise | Cutoff moves are smooth | block-wise jumps between 300 Hz and 6 kHz give no sample step beyond the signal's own |
+| Auto-wah and synced sweeps | The envelope opens the filter; a synced LFO follows the tempo | a burst opens it by more than 3.5 octaves and the release brings it back; 1 bar at 120 BPM peaks every 2 s |
 
 ## Notes
 

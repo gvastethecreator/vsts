@@ -1,10 +1,10 @@
 //! Audio-to-editor data without locks: sample rings for scopes and spectra, and meter values.
-//! Readers may see a block half-written; for drawing that is harmless.
+//! Scopes may read the latest channel independently. Cue capture discards torn batches.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-/// Samples kept per ring (about 170 ms at 48 kHz).
-pub const RING: usize = 8192;
+/// About 680 ms at 48 kHz. The editor can drain a burst after a stalled repaint.
+pub const RING: usize = 32768;
 
 pub struct Ring {
     data: Box<[AtomicU32]>,
@@ -58,6 +58,10 @@ impl AtomicF32 {
 
 #[derive(Default)]
 pub struct Telemetry {
+    // A single writer brackets each complete set of input/output samples.
+    pub(crate) sequence: AtomicUsize,
+    pub tempo: AtomicF32,
+    pub latency: AtomicU32,
     /// Input before the effect, left and right.
     pub input: [Ring; 2],
     /// Output after the effect (and bypass), left and right.
@@ -69,6 +73,28 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    /// Copy new complete stereo frames on the editor thread. Never retry or
+    /// stall the writer. On overrun, start a new take at the oldest valid frame.
+    pub fn read(&self, cursor: &mut usize, dst: &mut Vec<[f32; 4]>) -> bool {
+        dst.clear();
+        let version = self.sequence.load(Ordering::Acquire);
+        if version & 1 != 0 { return false; }
+        let end = self.input[0].written();
+        let count = end.wrapping_sub(*cursor);
+        let rings = [&self.input[0], &self.input[1], &self.output[0], &self.output[1]];
+        for i in (1..=count.min(RING)).rev() {
+            let pos = end.wrapping_sub(i) % RING;
+            dst.push(rings.map(|r| f32::from_bits(r.data[pos].load(Ordering::Relaxed))));
+        }
+        std::sync::atomic::fence(Ordering::Acquire);
+        if self.sequence.load(Ordering::Relaxed) != version {
+            dst.clear();
+            return false;
+        }
+        *cursor = end;
+        count > RING
+    }
+
     /// Raises a peak meter; the editor reads and clears it with [`Telemetry::take_peak`].
     pub fn raise_peak(&self, index: usize, value: f32) {
         if value > self.peaks[index].get() {

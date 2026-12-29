@@ -1,16 +1,13 @@
-//! The mini editor kit: an egui window inside the host's window (or on its own for previews),
-//! the family theme and surfaces, controls bound to parameters, live-view helpers, and a
-//! headless renderer for screenshots.
+//! Native Huella editor and the headless preview renderer.
 
+pub mod huella;
 pub mod kit;
 pub mod plot;
 pub mod raster;
 pub mod spectrum;
-pub mod theme;
 
 pub use egui;
-pub use kit::{constrain, Brand, Control, Group, HostEdits, Kit, Layout, DEFAULT_SIZE, MAX_SIZE, MIN_SIZE};
-pub use theme::Palette;
+pub use kit::{constrain, HostEdits, Kit, DEFAULT_SIZE, MAX_SIZE, MIN_SIZE};
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use baseview::dpi::PhysicalSize;
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
+use egui::{FontData, FontDefinitions, FontFamily, FontId, TextStyle};
 use egui_baseview::{EguiWindow, EguiWindowSettings};
 use mini_core::Shared;
 use raw_window_handle::{RawWindowHandle, Win32WindowHandle, WindowHandle};
@@ -34,18 +31,20 @@ struct Editor {
 unsafe impl Send for Editor {}
 
 impl egui_baseview::App for Editor {
-    fn build(&mut self, ctx: egui::Context, frame: &mut egui_baseview::Frame) -> Result<(), baseview::HandlerError> {
-        let native = frame.baseview_window().size().scale_factor as f32;
-        ctx.set_zoom_factor(self.scale / native);
+    fn build(&mut self, ctx: egui::Context, _frame: &mut egui_baseview::Frame) -> Result<(), baseview::HandlerError> {
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         setup(&ctx);
         Ok(())
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut egui_baseview::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut egui_baseview::Frame) {
         let pending = self.pending.take();
         let wanted = (self.draw)(ui).map(|size| physical(size, self.scale));
         if let Some((w, h)) = wanted.or(pending) {
-            let _ = frame.baseview_window().resize(PhysicalSize::new(w, h));
+            // Defer until run_ui releases egui-baseview's mutable app borrow.
+            // A synchronous HWND resize can re-enter the backend here.
+            let points = egui::vec2(w as f32, h as f32) / ui.ctx().pixels_per_point();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(points));
         }
         ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
@@ -68,12 +67,6 @@ impl PendingSize {
         let v = self.0.swap(0, Ordering::Relaxed);
         (v != 0).then(|| ((v >> 32) as u32, v as u32))
     }
-}
-
-/// Black or white text, whichever reads better on `fill`.
-pub fn on_accent(fill: Color32) -> Color32 {
-    let l = 0.2126 * f32::from(fill.r()) + 0.7152 * f32::from(fill.g()) + 0.0722 * f32::from(fill.b());
-    if l > 150.0 { Color32::BLACK } else { Color32::WHITE }
 }
 
 /// An open editor. Dropping it closes the window.
@@ -115,9 +108,13 @@ pub fn open(parent: *mut c_void, title: &str, scale: f32, shared: Arc<Shared>, f
     let pending = Arc::new(PendingSize::default());
     let editor = Editor { draw: frame, pending: pending.clone(), scale };
     let hwnd = std::num::NonZeroIsize::new(parent as isize)?;
+    // Set zoom before the first frame. Setting it in App::build would
+    // make egui-baseview resize the physical child a second time on HiDPI.
     // The host owns this HWND until it detaches the child editor.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(parent) };
+    let native = if dpi == 0 { scale } else { dpi as f32 / 96.0 };
     let parent = unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(hwnd))) };
-    let settings = options(title, physical(size, scale)).with_parent(&parent).with_fallback_scale_factor(f64::from(scale));
+    let settings = options(title, physical(size, scale)).with_zoom_factor(scale / native).with_parent(&parent).with_fallback_scale_factor(f64::from(scale));
     let handle = EguiWindow::create(settings, editor).ok()?;
     handle.show().ok()?;
     shared.editor_open.store(true, Ordering::Relaxed);
@@ -136,29 +133,18 @@ pub fn run_blocking(title: &str, shared: Arc<Shared>, frame: Frame) {
     shared.audition.store(0, Ordering::Relaxed);
 }
 
-/// Segoe UI from Windows (miniplay's face, with Spanish accents and symbols); the bundled Inter
-/// subset when it is missing.
-fn faces() -> [(&'static str, std::borrow::Cow<'static, [u8]>); 2] {
-    let fonts = std::env::var("WINDIR").map(|w| std::path::Path::new(&w).join("Fonts")).ok();
-    let system = |file: &str| fonts.as_ref().and_then(|d| std::fs::read(d.join(file)).ok());
-    match (system("segoeui.ttf"), system("seguisb.ttf")) {
-        (Some(regular), Some(semibold)) => [("regular", regular.into()), ("semibold", semibold.into())],
-        _ => [
-            ("regular", include_bytes!("../assets/fonts/Inter-Regular-subset.ttf").as_slice().into()),
-            ("semibold", include_bytes!("../assets/fonts/Inter-SemiBold-subset.ttf").as_slice().into()),
-        ],
-    }
-}
-
 pub(crate) fn setup(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    for (name, bytes) in faces() {
-        let data = match bytes {
-            std::borrow::Cow::Borrowed(b) => FontData::from_static(b),
-            std::borrow::Cow::Owned(v) => FontData::from_owned(v),
-        };
-        fonts.font_data.insert(name.to_owned(), Arc::new(data));
-        fonts.families.insert(FontFamily::Name(name.into()), vec![name.to_owned()]);
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    for (name, bytes) in [
+        ("regular", include_bytes!("../assets/fonts/Inter-Regular-subset.ttf").as_slice()),
+        ("medium", include_bytes!("../assets/fonts/Inter-Medium-subset.ttf").as_slice()),
+        ("semibold", include_bytes!("../assets/fonts/Inter-SemiBold-subset.ttf").as_slice()),
+    ] {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+        let mut family = fallback.clone();
+        family.insert(0, name.to_owned());
+        fonts.families.insert(FontFamily::Name(name.into()), family);
     }
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "regular".to_owned());
     ctx.set_fonts(fonts);

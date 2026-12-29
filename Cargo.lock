@@ -987,6 +987,7 @@ dependencies = [
  "egui",
  "egui-baseview",
  "mini-core",
+ "png",
  "raw-window-handle",
  "windows-sys 0.101.0",
 ]

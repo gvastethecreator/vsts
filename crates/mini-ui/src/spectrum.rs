@@ -57,6 +57,20 @@ impl Analyzer {
             self.re[i] = (self.left[i] + self.right[i]) * 0.5 * self.window[i];
             self.im[i] = 0.0;
         }
+        self.analyze(sample_rate);
+    }
+
+    /// The same transform on an isolated transient, outside the live input ring.
+    pub fn samples(&mut self,sample_rate:f32,at:impl Fn(usize)->f32) {
+        self.held.fill(-140.);
+        for i in 0..SIZE {
+            self.re[i]=at(i)*self.window[i];
+            self.im[i]=0.;
+        }
+        self.analyze(sample_rate);
+    }
+
+    fn analyze(&mut self,sample_rate:f32) {
         fft(&mut self.re, &mut self.im);
         // A full-scale sine reads 0 dB (Hann coherent gain 0.5).
         let norm = 4.0 / SIZE as f32;

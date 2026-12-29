@@ -12,7 +12,7 @@ use std::ffi::CStr;
 use std::sync::Arc;
 
 pub use mini_core::{self, Ctx, Dsp, Kind, ParamDef, Preset, Shared, Unit};
-pub use mini_ui::{self, egui, Control, Group, Kit};
+pub use mini_ui::{self, egui, Kit};
 
 pub const VENDOR: &str = "GVASTE";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -64,7 +64,7 @@ pub trait Plugin: 'static {
         0
     }
 
-    /// Draws the editor (usually `kit.layout(ui)`, a live view, groups and the side column).
+    /// Draws one editor frame.
     fn editor(view: &mut Self::View, kit: &Kit, ui: &mut egui::Ui);
 }
 
@@ -88,16 +88,9 @@ pub(crate) fn current_latency<P: Plugin>(shared: &Shared, sample_rate: f32) -> u
 /// The frame closure for an editor of `P`.
 pub(crate) fn editor_frame<P: Plugin>(shared: Arc<Shared>, host: Box<dyn mini_ui::HostEdits>) -> mini_ui::Frame {
     let mut view = P::View::default();
-    let brand = mini_ui::Brand { name: P::INFO.short_name, accent: P::INFO.accent, presets: P::PRESETS };
     Box::new(move |root| {
-        let width = root.max_rect().width();
-        let kit = Kit::new(&shared, &*host, &brand, width);
-        let mut visuals = if kit.pal.light { egui::Visuals::light() } else { egui::Visuals::dark() };
-        visuals.panel_fill = kit.pal.panel;
-        visuals.window_fill = kit.pal.panel;
-        visuals.extreme_bg_color = kit.pal.well;
-        visuals.selection.bg_fill = kit.pal.accent_fill(0.35);
-        root.style_mut().visuals = visuals;
+        let kit = Kit { shared:&shared,host:&*host,presets:P::PRESETS };
+        root.style_mut().visuals = egui::Visuals::dark();
         let mut wanted = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
             P::editor(&mut view, &kit, ui);

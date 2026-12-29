@@ -150,6 +150,7 @@ struct Main {
     sample_rate: f32,
     channels: usize,
     window: Option<mini_ui::Window>,
+    parent: usize,
     scale: f32,
 }
 
@@ -203,7 +204,7 @@ impl<P: Plugin> Instance<P> {
             host_gui: ptr::null(),
             shared: Arc::new(Shared::new(P::PARAMS)),
             edits: Arc::new(Edits { tx: Mutex::new(tx), rx: Mutex::new(rx) }),
-            main: Mutex::new(Main { sample_rate: 48000.0, channels: 2, window: None, scale: 1.0 }),
+            main: Mutex::new(Main { sample_rate: 48000.0, channels: 2, window: None, parent: 0, scale: 1.0 }),
             engine: Mutex::new(None),
             tail: AtomicU32::new(0),
             latency: AtomicU32::new(0),
@@ -642,9 +643,31 @@ unsafe extern "C" fn gui_destroy<P: Plugin>(plugin: *const clap_plugin) {
 }
 
 unsafe extern "C" fn gui_set_scale<P: Plugin>(plugin: *const clap_plugin, scale: f64) -> bool {
-    // The scale is fixed when the window opens; hosts set it before set_parent.
-    Instance::<P>::from(plugin).main().scale = if scale > 0.0 { scale as f32 } else { 1.0 };
-    true
+    if !scale.is_finite() || scale <= 0.0 { return false; }
+    let this = Instance::<P>::from(plugin);
+    let scale = scale as f32;
+    let parent = {
+        let mut main = this.main();
+        if (main.scale - scale).abs() < 1e-3 { return true; }
+        if main.window.is_none() {
+            main.scale = scale;
+            return true;
+        }
+        main.parent
+    };
+    // A move between monitors can change scale after set_parent. As in
+    // VST3, create a child at the new zoom. Never hold Main across host calls.
+    let size=mini_ui::constrain(this.shared.editor_size(mini_ui::DEFAULT_SIZE));
+    let (w, h) = mini_ui::physical(size, scale);
+    if let Some(request) = this.host_gui.as_ref().and_then(|g| g.request_resize) {
+        if !request(this.host, w, h) { return false; }
+    }
+    let old = this.main().window.take();
+    drop(old);
+    // A host may have called set_size synchronously against the previous scale.
+    this.shared.set_editor_size(size);
+    this.main().scale = scale;
+    attach::<P>(this, parent as *mut c_void)
 }
 
 fn logical(physical: (u32, u32), scale: f32) -> (u32, u32) {
@@ -691,12 +714,17 @@ unsafe extern "C" fn gui_set_parent<P: Plugin>(plugin: *const clap_plugin, windo
     if window.is_null() || (*window).api.is_null() || CStr::from_ptr((*window).api) != CLAP_WINDOW_API_WIN32 {
         return false;
     }
-    let parent = (*window).specific.win32;
-    let mut main = this.main();
-    let scale = main.scale;
+    attach::<P>(this, (*window).specific.win32)
+}
+
+fn attach<P: Plugin>(this: &Instance<P>, parent: *mut c_void) -> bool {
+    let scale = this.main().scale;
     let host = ClapEdits { host: this.host, host_params: this.host_params, host_gui: this.host_gui, edits: this.edits.clone(), scale, _p: PhantomData::<P> };
     let frame = editor_frame::<P>(this.shared.clone(), Box::new(host));
-    main.window = mini_ui::open(parent, P::INFO.name_str(), scale, this.shared.clone(), frame);
+    let window = mini_ui::open(parent, P::INFO.name_str(), scale, this.shared.clone(), frame);
+    let mut main = this.main();
+    main.parent = parent as usize;
+    main.window = window;
     main.window.is_some()
 }
 

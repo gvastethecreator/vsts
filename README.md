@@ -9,7 +9,7 @@ EQ, saturation and chorus/flanger. Windows x64.
 |---|---|
 | `crates/mini-dsp` | DSP building blocks: smoother, delay line, filters, all-pass, LFO, denormal guard |
 | `crates/mini-core` | Parameters, saved state, audio-to-editor telemetry, block engine with bypass |
-| `crates/mini-ui` | Editor kit: egui-baseview window, miniplay palette (dark/light), knobs, plot helpers, spectrum analyzer, headless renderer |
+| `crates/mini-ui` | Huella editor, egui-baseview window, spectrum analyzer and headless renderer |
 | `crates/mini-plug` | Our VST3 and CLAP wrappers over the bindings, the `export!` macro, the preview |
 | `plugins/*` | One crate per plugin: DSP, parameter table, editor |
 | `xtask` | `cargo xtask bundle [plugin ...]` lays out `target/bundled/<name>.vst3` and `<name>.clap` |
@@ -18,13 +18,26 @@ EQ, saturation and chorus/flanger. Windows x64.
 
 - Tests: `cargo test --workspace` (or `-p mini-<plugin>`).
 - Editor preview: `cargo run -p mini-reverb --example preview` opens a window fed by a test signal.
-- Screenshot: add `-- --shot file.png [--dark|--light] [--surface flat|relief|console|layers] [--size WxH] [key=value ...]`;
-  it renders headless, no window.
-- Editor: spec 54. Parameter names are English
-  automation names; other editor text is Spanish. Right-click the header for theme and surface.
+- For a headless screenshot, add `-- --shot file.png [--size WxH] [key=value ...]` to the preview command.
 - Host check: bundle, then run GOAT's worker on the bundle or a copy in a test folder:
   `lado-fx-worker smoke <plugin> --editor --editor-seconds 3`. This runs in a separate process.
   A successful check does not add the plugin to the player. GOAT scans the folders in its effect settings.
+
+## Huella editor
+
+Open the wordmark for About, its animated scene and Reduce motion. Windows animation preferences
+take precedence. Switch between English and Spanish with ES or EN. The editor stays black. Theme
+and surface fields still round-trip through existing sessions. Automation names remain in English.
+
+Drag the graph or use Tab, the arrow keys and Shift for fine steps. Click a value to enter a number
+and unit. Enter applies it and Escape cancels it. Double-click a slider to reset. More shows the
+remaining controls. In EQ, press 1–6 to select a band. Solo ends when you close More.
+
+The strip keeps up to four seconds of input while the editor is open. Select a hit to isolate it,
+then choose Whole phrase to return. Pause the host before listening. Play sends the processed cue
+to the default Windows output. Difference plays the change from the latency-aligned input. Escape
+stops the cue in the main view. This path has its own engine, never writes into the host buffers
+and never saves recordings in a session. An unavailable audio device leaves the host playing normally.
 
 ## Rules for every plugin
 

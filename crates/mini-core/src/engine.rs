@@ -105,6 +105,9 @@ impl<D: Dsp> Engine<D> {
                 }
             }
             if feed {
+                telemetry.sequence.fetch_add(1, Ordering::AcqRel);
+                telemetry.tempo.set(ctx.tempo);
+                telemetry.latency.store(ctx.latency, Ordering::Relaxed);
                 telemetry.input[0].push(l);
                 telemetry.input[1].push(r);
                 telemetry.raise_peak(0, peak(l).max(peak(r)));
@@ -124,6 +127,7 @@ impl<D: Dsp> Engine<D> {
                 telemetry.output[0].push(l);
                 telemetry.output[1].push(r);
                 telemetry.raise_peak(1, peak(l).max(peak(r)));
+                telemetry.sequence.fetch_add(1, Ordering::Release);
             }
             if right.is_none() {
                 for (l, r) in l.iter_mut().zip(&self.mono[..n]) {

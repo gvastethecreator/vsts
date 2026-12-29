@@ -572,7 +572,7 @@ impl<P: Plugin> View<P> {
         if s > 0.0 { s } else { 1.0 }
     }
 
-    fn open(&self, parent: *mut c_void) -> mini_ui::Window {
+    fn open(&self, parent: *mut c_void) -> Option<mini_ui::Window> {
         // One lock at a time: the guards below must not overlap (std mutexes do not re-enter).
         let scale = self.scale();
         let frame = lock(&self.state).frame.clone();
@@ -604,7 +604,7 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
             return kResultFalse;
         }
         lock(&self.state).parent = parent as usize;
-        let window = self.open(parent);
+        let Some(window) = self.open(parent) else { return kResultFalse };
         lock(&self.state).window = Some(window);
         kResultOk
     }
@@ -693,7 +693,7 @@ impl<P: Plugin> IPlugViewContentScaleSupportTrait for View<P> {
         if let Some(old) = old {
             drop(old);
             let parent = lock(&self.state).parent as *mut c_void;
-            let window = self.open(parent);
+            let Some(window) = self.open(parent) else { return kResultFalse };
             lock(&self.state).window = Some(window);
             let frame = lock(&self.state).frame.clone();
             if let Some(frame) = frame {

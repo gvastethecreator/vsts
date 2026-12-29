@@ -8,7 +8,7 @@ pub mod raster;
 pub mod spectrum;
 pub mod theme;
 
-pub use egui_baseview::egui;
+pub use egui;
 pub use kit::{constrain, Brand, Control, Group, HostEdits, Kit, Layout, DEFAULT_SIZE, MAX_SIZE, MIN_SIZE};
 pub use theme::Palette;
 
@@ -17,39 +17,43 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use baseview::gl::GlConfig;
-use baseview::{PhySize, Size, WindowHandle, WindowOpenOptions, WindowScalePolicy};
+use baseview::dpi::PhysicalSize;
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
-use egui_baseview::EguiWindow;
+use egui_baseview::{EguiWindow, EguiWindowSettings};
 use mini_core::Shared;
-use raw_window_handle::{HasRawWindowHandle, RawWindowHandle};
+use raw_window_handle::{RawWindowHandle, Win32WindowHandle, WindowHandle};
 
-/// A host's window (an HWND on Windows), as the plugin formats hand it over.
-struct Parent(*mut c_void);
-
-unsafe impl HasRawWindowHandle for Parent {
-    fn raw_window_handle(&self) -> RawWindowHandle {
-        let mut handle = raw_window_handle::Win32WindowHandle::empty();
-        handle.hwnd = self.0;
-        RawWindowHandle::Win32(handle)
-    }
+/// Baseview builds the app on the window thread. The host callbacks inside
+/// the frame are only invoked on that thread.
+struct Editor {
+    draw: Frame,
+    pending: Arc<PendingSize>,
+    scale: f32,
 }
 
-/// Moves the frame closure onto the window thread. Child-window messages run on the host's UI
-/// thread, where the host interfaces in the closure may be called.
-struct UiThread<T>(T);
-unsafe impl<T> Send for UiThread<T> {}
+unsafe impl Send for Editor {}
 
-impl UiThread<Frame> {
-    // A method call captures the whole wrapper (not just its field) in the closure.
-    fn draw(&mut self, ctx: &egui::Context) -> Option<(u32, u32)> {
-        (self.0)(ctx)
+impl egui_baseview::App for Editor {
+    fn build(&mut self, ctx: egui::Context, frame: &mut egui_baseview::Frame) -> Result<(), baseview::HandlerError> {
+        let native = frame.baseview_window().size().scale_factor as f32;
+        ctx.set_zoom_factor(self.scale / native);
+        setup(&ctx);
+        Ok(())
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut egui_baseview::Frame) {
+        let pending = self.pending.take();
+        let wanted = (self.draw)(ui).map(|size| physical(size, self.scale));
+        if let Some((w, h)) = wanted.or(pending) {
+            let _ = frame.baseview_window().resize(PhysicalSize::new(w, h));
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
 }
 
 /// Draws one frame of a plugin editor. Returns a new logical size when the editor's own resize
 /// handle asked for one and the host accepted it.
-pub type Frame = Box<dyn FnMut(&egui::Context) -> Option<(u32, u32)>>;
+pub type Frame = Box<dyn FnMut(&mut egui::Ui) -> Option<(u32, u32)>>;
 
 /// A physical size the host set, for the next frame to apply (0 = none).
 #[derive(Default)]
@@ -74,7 +78,7 @@ pub fn on_accent(fill: Color32) -> Color32 {
 
 /// An open editor. Dropping it closes the window.
 pub struct Window {
-    handle: WindowHandle,
+    _handle: baseview::Window,
     shared: Arc<Shared>,
     pending: Arc<PendingSize>,
     scale: f32,
@@ -93,17 +97,11 @@ impl Drop for Window {
     fn drop(&mut self) {
         self.shared.editor_open.store(false, Ordering::Relaxed);
         self.shared.audition.store(0, Ordering::Relaxed);
-        self.handle.close();
     }
 }
 
-fn options(title: &str, (w, h): (u32, u32), scale: WindowScalePolicy) -> WindowOpenOptions {
-    WindowOpenOptions {
-        title: title.into(),
-        size: Size::new(f64::from(w), f64::from(h)),
-        scale,
-        gl_config: Some(GlConfig { version: (3, 2), red_bits: 8, green_bits: 8, blue_bits: 8, alpha_bits: 8, depth_bits: 24, stencil_bits: 8, samples: None, srgb: true, double_buffer: true, vsync: true, ..Default::default() }),
-    }
+fn options(title: &str, (w, h): (u32, u32)) -> EguiWindowSettings {
+    EguiWindowSettings::new().with_title(title).with_size(PhysicalSize::new(w, h))
 }
 
 pub fn physical((w, h): (u32, u32), scale: f32) -> (u32, u32) {
@@ -111,50 +109,29 @@ pub fn physical((w, h): (u32, u32), scale: f32) -> (u32, u32) {
 }
 
 /// Opens an editor inside `parent` at the host's `scale`, at the saved size.
-pub fn open(parent: *mut c_void, title: &str, scale: f32, shared: Arc<Shared>, frame: Frame) -> Window {
+pub fn open(parent: *mut c_void, title: &str, scale: f32, shared: Arc<Shared>, frame: Frame) -> Option<Window> {
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let size = constrain(shared.editor_size(DEFAULT_SIZE));
     let pending = Arc::new(PendingSize::default());
-    let mut frame = UiThread(frame);
-    let frame_pending = pending.clone();
+    let editor = Editor { draw: frame, pending: pending.clone(), scale };
+    let hwnd = std::num::NonZeroIsize::new(parent as isize)?;
+    // The host owns this HWND until it detaches the child editor.
+    let parent = unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(hwnd))) };
+    let settings = options(title, physical(size, scale)).with_parent(&parent).with_fallback_scale_factor(f64::from(scale));
+    let handle = EguiWindow::create(settings, editor).ok()?;
+    handle.show().ok()?;
     shared.editor_open.store(true, Ordering::Relaxed);
-    let handle = EguiWindow::open_parented(
-        &Parent(parent),
-        options(title, size, WindowScalePolicy::ScaleFactor(f64::from(scale))),
-        Default::default(),
-        (),
-        |ctx, _queue, _state| setup(ctx),
-        move |ctx, queue, _state| {
-            if let Some((w, h)) = frame_pending.take() {
-                queue.resize(PhySize::new(w, h));
-            }
-            if let Some(wanted) = frame.draw(ctx) {
-                let (w, h) = physical(wanted, scale);
-                queue.resize(PhySize::new(w, h));
-            }
-            ctx.request_repaint_after(Duration::from_millis(16));
-        },
-    );
-    Window { handle, shared, pending, scale }
+    Some(Window { _handle: handle, shared, pending, scale })
 }
 
 /// Runs an editor in a top-level window until it closes (previews).
 pub fn run_blocking(title: &str, shared: Arc<Shared>, frame: Frame) {
     let size = constrain(shared.editor_size(DEFAULT_SIZE));
-    let mut frame = UiThread(frame);
+    let editor = Editor { draw: frame, pending: Arc::default(), scale: 1.0 };
     shared.editor_open.store(true, Ordering::Relaxed);
-    EguiWindow::open_blocking(
-        options(title, size, WindowScalePolicy::ScaleFactor(1.0)),
-        Default::default(),
-        (),
-        |ctx, _queue, _state| setup(ctx),
-        move |ctx, queue, _state| {
-            if let Some((w, h)) = frame.draw(ctx) {
-                queue.resize(PhySize::new(w, h));
-            }
-            ctx.request_repaint_after(Duration::from_millis(16));
-        },
-    );
+    if let Err(error) = EguiWindow::create(options(title, size), editor).and_then(|window| window.run_until_closed()) {
+        eprintln!("preview failed: {error}");
+    }
     shared.editor_open.store(false, Ordering::Relaxed);
     shared.audition.store(0, Ordering::Relaxed);
 }
@@ -185,7 +162,7 @@ pub(crate) fn setup(ctx: &egui::Context) {
     }
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "regular".to_owned());
     ctx.set_fonts(fonts);
-    ctx.style_mut(|style| {
+    ctx.global_style_mut(|style| {
         style.text_styles.insert(TextStyle::Body, FontId::new(12.0, FontFamily::Proportional));
         style.interaction.tooltip_delay = 0.8;
     });

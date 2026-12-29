@@ -1,6 +1,6 @@
 # mini plugins
 
-A family of VST3 and CLAP effects for miniplay and any DAW: reverb, delay, filter, compressor,
+A family of VST3 and CLAP effects for GOAT Music Player and any DAW: reverb, delay, filter, compressor,
 EQ, saturation and chorus/flanger. Windows x64.
 
 ## Layout
@@ -22,8 +22,9 @@ EQ, saturation and chorus/flanger. Windows x64.
   it renders headless, no window.
 - Editor: spec 54. Parameter names are English
   automation names; other editor text is Spanish. Right-click the header for theme and surface.
-- Host check: bundle, copy into a scratch folder, then run miniplay's worker:
-  `lado-fx-worker smoke <plugin> --editor --editor-seconds 3`.
+- Host check: bundle, then run GOAT's worker on the bundle or a copy in a test folder:
+  `lado-fx-worker smoke <plugin> --editor --editor-seconds 3`. This runs in a separate process.
+  A successful check does not add the plugin to the player. GOAT scans the folders in its effect settings.
 
 ## Rules for every plugin
 
@@ -218,12 +219,13 @@ Dependency licenses, checked before use:
 
 | Component | License |
 |---|---|
-| baseview (git rev 9a0b42c) | MIT OR Apache-2.0 |
-| egui-baseview (git rev ec70c3f) | MIT |
-| egui 0.31 | MIT OR Apache-2.0 |
+| baseview 0.4 | MIT OR Apache-2.0 |
+| egui-baseview 0.9 | MIT OR Apache-2.0 |
+| egui 0.37 | MIT OR Apache-2.0 |
 | vst3 0.3 (bindings) | MIT OR Apache-2.0 |
-| clap-sys 0.5 | MIT OR Apache-2.0 |
-| rtrb, png | MIT OR Apache-2.0 |
+| clap-sys 0.6 | MIT OR Apache-2.0 |
+| rtrb, png, windows-sys | MIT OR Apache-2.0 |
+| raw-window-handle | MIT OR Apache-2.0 OR Zlib |
 | Inter font subsets (`crates/mini-ui/assets/fonts`) | SIL OFL 1.1 (`OFL.txt`) |
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.

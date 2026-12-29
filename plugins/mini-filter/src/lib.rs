@@ -165,7 +165,7 @@ fn response_view(view: &mut View, kit: &Kit, ui: &mut egui::Ui, rect: Rect) {
     let fx = plot::freq_x(plot, live);
     p.circle_filled(pos2(fx, y(response_db(kind, slope, reso, live, live, rate)).clamp(plot.top(), plot.bottom())), 3.0, pal.ink);
     let handle = pos2(plot::freq_x(plot, cutoff), plot.top() + plot.height() * (0.1 + 0.8 * (1.0 - reso / 100.0)));
-    let r = ui.interact(plot, ui.id().with("filter-view"), Sense::click_and_drag());
+    let r = ui.interact(plot, ui.scope_id().with("filter-view"), Sense::click_and_drag());
     let hot = r.hovered() || r.dragged();
     p.circle_filled(handle, if hot { 9.0 } else { 7.0 }, theme::alpha(pal.accent, 0.25));
     p.circle_filled(handle, 6.0, pal.accent);

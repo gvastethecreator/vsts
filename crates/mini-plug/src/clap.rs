@@ -696,8 +696,8 @@ unsafe extern "C" fn gui_set_parent<P: Plugin>(plugin: *const clap_plugin, windo
     let scale = main.scale;
     let host = ClapEdits { host: this.host, host_params: this.host_params, host_gui: this.host_gui, edits: this.edits.clone(), scale, _p: PhantomData::<P> };
     let frame = editor_frame::<P>(this.shared.clone(), Box::new(host));
-    main.window = Some(mini_ui::open(parent, P::INFO.name_str(), scale, this.shared.clone(), frame));
-    true
+    main.window = mini_ui::open(parent, P::INFO.name_str(), scale, this.shared.clone(), frame);
+    main.window.is_some()
 }
 
 unsafe extern "C" fn gui_set_transient(_plugin: *const clap_plugin, _window: *const clap_window) -> bool {

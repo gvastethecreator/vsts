@@ -139,7 +139,7 @@ impl Plugin for MiniEq {
         let slots = kit.groups(ui, layout.groups, &groups);
         band_chips(view, kit, ui, slots[0]);
         let mid = |r: Rect| Rect::from_min_size(pos2(r.left(), r.center().y - 12.0), vec2(r.width(), 24.0));
-        if let Some(i) = kit.segments(ui, mid(slots[1]), ui.id().with("analyzer"), &ANALYZER, view.analyzer) {
+        if let Some(i) = kit.segments(ui, mid(slots[1]), ui.scope_id().with("analyzer"), &ANALYZER, view.analyzer) {
             view.analyzer = i;
         }
         solo_key(view, kit, ui, mid(slots[2]));
@@ -164,8 +164,8 @@ fn band_chips(view: &mut View, kit: &Kit, ui: &mut egui::Ui, rect: Rect) {
         let selected = view.selected == band;
         let led = Rect::from_min_size(cell.min, vec2(20.0, h));
         let label = Rect::from_min_max(pos2(led.right(), cell.top()), cell.max);
-        let rl = ui.interact(led, ui.id().with(("band-on", band)), Sense::click()).on_hover_text(PARAMS[on_index].name);
-        let rs = ui.interact(label, ui.id().with(("band-sel", band)), Sense::click());
+        let rl = ui.interact(led, ui.scope_id().with(("band-on", band)), Sense::click()).on_hover_text(PARAMS[on_index].name);
+        let rs = ui.interact(label, ui.scope_id().with(("band-sel", band)), Sense::click());
         if rl.clicked() {
             kit.set(on_index, if on { 0.0 } else { 1.0 });
         }
@@ -186,7 +186,7 @@ fn band_chips(view: &mut View, kit: &Kit, ui: &mut egui::Ui, rect: Rect) {
 fn solo_key(view: &mut View, kit: &Kit, ui: &mut egui::Ui, rect: Rect) {
     let pal = kit.pal;
     let rect = Rect::from_min_size(rect.min, vec2(rect.width().min(58.0), rect.height()));
-    let r = ui.interact(rect, ui.id().with("solo"), Sense::click()).on_hover_text("Escuchar solo esta banda (no se automatiza ni se guarda)");
+    let r = ui.interact(rect, ui.scope_id().with("solo"), Sense::click()).on_hover_text("Escuchar solo esta banda (no se automatiza ni se guarda)");
     if r.clicked() {
         view.solo = !view.solo;
     }
@@ -254,7 +254,7 @@ fn curve_view(view: &mut View, kit: &Kit, ui: &mut egui::Ui, rect: Rect) {
         let gy = if b.kind.has_gain() { y(b.gain) } else { y(0.0) };
         pos2(plot::freq_x(plot, b.freq), gy.clamp(plot.top(), plot.bottom()))
     };
-    let r = ui.interact(plot.expand(8.0), ui.id().with("eq-view"), Sense::click_and_drag());
+    let r = ui.interact(plot.expand(8.0), ui.scope_id().with("eq-view"), Sense::click_and_drag());
     let near = |pos: Pos2| -> Option<usize> {
         (0..BANDS).map(|i| (i, point(i).distance(pos))).filter(|&(_, d)| d < HIT).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
     };

@@ -312,7 +312,7 @@ impl<'a> Kit<'a> {
             let prev = Rect::from_min_size(pbox.min, vec2(22.0, 24.0));
             let next = Rect::from_min_size(pos2(pbox.right() - 22.0, pbox.top()), vec2(22.0, 24.0));
             for (r, dir, tip) in [(prev, -1.0f32, "Preset anterior"), (next, 1.0, "Preset siguiente")] {
-                let resp = ui.interact(r, ui.id().with(("preset-step", dir as i32)), Sense::click()).on_hover_text(tip);
+                let resp = ui.interact(r, ui.scope_id().with(("preset-step", dir as i32)), Sense::click()).on_hover_text(tip);
                 if resp.clicked() {
                     let i = match preset {
                         Some(i) => (i as isize + dir as isize).rem_euclid(count as isize) as usize,
@@ -325,18 +325,15 @@ impl<'a> Kit<'a> {
                 p.add(Shape::convex_polygon(vec![c + vec2(3.0 * dir, 0.0), c + vec2(-2.5 * dir, -4.0), c + vec2(-2.5 * dir, 4.0)], color, Stroke::NONE));
             }
             let name_rect = Rect::from_min_max(pos2(prev.right(), pbox.top()), pos2(next.left(), pbox.bottom()));
-            let resp = ui.interact(name_rect, ui.id().with("preset-name"), Sense::click()).on_hover_text("Elegir preset");
+            let resp = ui.interact(name_rect, ui.scope_id().with("preset-name"), Sense::click()).on_hover_text("Elegir preset");
             let modified = preset.is_some_and(|i| self.modified(i));
             let label = preset.map_or("Sin preset", |i| self.brand.presets[i].name);
             p.text(pos2(name_rect.left() + 4.0, cy), Align2::LEFT_CENTER, label, font(12.5), if preset.is_some() { pal.ink } else { pal.mute });
             if modified {
                 p.circle_filled(pos2(name_rect.right() - 6.0, cy), 2.5, pal.accent);
             }
-            let popup = ui.id().with("preset-list");
-            if resp.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(popup));
-            }
-            egui::popup::popup_below_widget(ui, popup, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            let popup = ui.scope_id().with("preset-list");
+            egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                 ui.set_min_width(name_rect.width());
                 for (i, item) in self.brand.presets.iter().enumerate() {
                     if ui.selectable_label(preset == Some(i), item.name).clicked() {
@@ -352,7 +349,7 @@ impl<'a> Kit<'a> {
         let mut key = |w: f32, id: &str, tip: &str, selected: bool| {
             let r = Rect::from_min_size(pos2(x, cy - 12.0), vec2(w, 24.0));
             x += w + 4.0;
-            let resp = ui.interact(r, ui.id().with(id), Sense::click()).on_hover_text(tip);
+            let resp = ui.interact(r, ui.scope_id().with(id), Sense::click()).on_hover_text(tip);
             self.pal.key(&p, r, resp.hovered());
             if selected {
                 p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.5_f32, pal.accent), egui::StrokeKind::Inside);
@@ -398,7 +395,7 @@ impl<'a> Kit<'a> {
         let bypass = self.shared.bypass_index();
         let on = !self.on(bypass);
         let led = Rect::from_center_size(pos2(rect.right() - 12.0, cy), vec2(24.0, 24.0));
-        let resp = ui.interact(led, ui.id().with("bypass"), Sense::click()).on_hover_text(if on { "Efecto activo. Clic para puentear." } else { "Puenteado. Clic para activar." });
+        let resp = ui.interact(led, ui.scope_id().with("bypass"), Sense::click()).on_hover_text(if on { "Efecto activo. Clic para puentear." } else { "Puenteado. Clic para activar." });
         if resp.clicked() {
             self.set(bypass, if on { 1.0 } else { 0.0 });
         }
@@ -409,7 +406,7 @@ impl<'a> Kit<'a> {
         p.circle_filled(led.center(), 4.0, if on { pal.accent } else { pal.faint });
 
         // Theme and surface live in a right-click menu on the header.
-        let header_resp = ui.interact(rect, ui.id().with("header"), Sense::click());
+        let header_resp = ui.interact(rect, ui.scope_id().with("header"), Sense::click());
         header_resp.context_menu(|ui| {
             ui.label("Tema");
             for (theme, name) in [(Theme::System, "Sistema"), (Theme::Dark, "Oscuro"), (Theme::Light, "Claro")] {
@@ -453,7 +450,7 @@ impl<'a> Kit<'a> {
             let arc: Vec<Pos2> = (0..=24).map(|i| center + vec2((start + (at - start) * i as f32 / 24.0).cos(), (start + (at - start) * i as f32 / 24.0).sin()) * (radius - 1.5)).collect();
             p.add(Shape::line(arc, Stroke::new(2.5_f32, alpha(pal.accent, 0.4))));
             p.text(pos2(center.x, center.y + radius + 9.0), Align2::CENTER_CENTER, self.shared.defs[shown].text(value), font(12.0), pal.faint);
-            ui.interact(Rect::from_center_size(center, vec2(size, size)), ui.id().with(("locked", index)), Sense::hover()).on_hover_text("Vinculado");
+            ui.interact(Rect::from_center_size(center, vec2(size, size)), ui.scope_id().with(("locked", index)), Sense::hover()).on_hover_text("Vinculado");
             return;
         }
         let def = &self.shared.defs[index];
@@ -463,7 +460,7 @@ impl<'a> Kit<'a> {
         p.text(pos2(cell.center().x, cell.top() + 6.0), Align2::CENTER_CENTER, def.short, font(11.5), pal.mute);
         let center = pos2(cell.center().x, cell.top() + 14.0 + size / 2.0);
         let hit = Rect::from_center_size(center, vec2(size + 6.0, size + 6.0));
-        let id = ui.id().with(("knob", def.key));
+        let id = ui.scope_id().with(("knob", def.key));
         let r = ui.interact(hit, id, Sense::click_and_drag());
         let mut value = self.shared.params.get(index);
         let (fine, now) = ui.input(|i| (i.modifiers.shift, i.time));
@@ -539,7 +536,7 @@ impl<'a> Kit<'a> {
         let editing: Option<String> = ui.data(|d| d.get_temp(edit_id));
         match editing {
             Some(mut text) => {
-                let resp = ui.put(value_rect, egui::TextEdit::singleline(&mut text).font(font(12.0)).horizontal_align(egui::Align::Center).frame(true));
+                let resp = ui.put(value_rect, egui::TextEdit::singleline(&mut text).font(font(12.0)).align(Align2::CENTER_CENTER));
                 resp.request_focus();
                 let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
                 if enter {
@@ -617,7 +614,7 @@ impl<'a> Kit<'a> {
         let def = &self.shared.defs[index];
         let Kind::Choice(_) = def.kind else { return };
         let current = self.plain(index) as usize;
-        if let Some(i) = self.segments(ui, rect, ui.id().with(def.key), def.step_labels(), current) {
+        if let Some(i) = self.segments(ui, rect, ui.scope_id().with(def.key), def.step_labels(), current) {
             self.set(index, def.to_normalized(i as f32));
         }
     }
@@ -658,7 +655,7 @@ impl<'a> Kit<'a> {
     /// A small key with an LED, for a toggle parameter.
     pub fn led_key(&self, ui: &mut Ui, rect: Rect, index: usize, label: &str) {
         let on = self.on(index);
-        let r = ui.interact(rect, ui.id().with(("led", index)), Sense::click()).on_hover_text(self.shared.defs[index].name);
+        let r = ui.interact(rect, ui.scope_id().with(("led", index)), Sense::click()).on_hover_text(self.shared.defs[index].name);
         if r.clicked() {
             self.set(index, if on { 0.0 } else { 1.0 });
         }
@@ -775,7 +772,7 @@ impl<'a> Kit<'a> {
         let pal = self.pal;
         let p = ui.painter().clone();
         let meters_h = (rect.height() - 2.0 * self.knob_height()).clamp(40.0, 150.0);
-        let id = ui.id().with("meters");
+        let id = ui.scope_id().with("meters");
         let now = ui.input(|i| i.time);
         let (mut held, last): ([f32; 2], f64) = ui.data(|d| d.get_temp(id).unwrap_or(([0.0; 2], now)));
         let dt = (now - last).clamp(0.0, 0.2) as f32;
@@ -801,13 +798,13 @@ impl<'a> Kit<'a> {
     pub fn resize_handle(&self, ui: &mut Ui) -> Option<(u32, u32)> {
         let full = ui.max_rect();
         let corner = Rect::from_min_max(full.max - vec2(18.0, 18.0), full.max);
-        let r = ui.interact(corner, ui.id().with("resize"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+        let r = ui.interact(corner, ui.scope_id().with("resize"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
         let p = ui.painter();
         for k in 0..3 {
             let o = 4.0 + k as f32 * 4.0;
             p.line_segment([pos2(full.right() - o - 4.0, full.bottom() - 4.0), pos2(full.right() - 4.0, full.bottom() - o - 4.0)], Stroke::new(1.0_f32, self.pal.faint));
         }
-        let id = ui.id().with("resize-size");
+        let id = ui.scope_id().with("resize-size");
         if r.drag_started() {
             ui.data_mut(|d| d.insert_temp(id, full.size()));
         }

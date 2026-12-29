@@ -89,17 +89,17 @@ pub(crate) fn current_latency<P: Plugin>(shared: &Shared, sample_rate: f32) -> u
 pub(crate) fn editor_frame<P: Plugin>(shared: Arc<Shared>, host: Box<dyn mini_ui::HostEdits>) -> mini_ui::Frame {
     let mut view = P::View::default();
     let brand = mini_ui::Brand { name: P::INFO.short_name, accent: P::INFO.accent, presets: P::PRESETS };
-    Box::new(move |ctx| {
-        let width = ctx.screen_rect().width();
+    Box::new(move |root| {
+        let width = root.max_rect().width();
         let kit = Kit::new(&shared, &*host, &brand, width);
         let mut visuals = if kit.pal.light { egui::Visuals::light() } else { egui::Visuals::dark() };
         visuals.panel_fill = kit.pal.panel;
         visuals.window_fill = kit.pal.panel;
         visuals.extreme_bg_color = kit.pal.well;
         visuals.selection.bg_fill = kit.pal.accent_fill(0.35);
-        ctx.set_visuals(visuals);
+        root.style_mut().visuals = visuals;
         let mut wanted = None;
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
             P::editor(&mut view, &kit, ui);
             if let Some(size) = kit.resize_handle(ui) {
                 if size != shared.editor_size(mini_ui::DEFAULT_SIZE) && host.resize(size.0, size.1) {

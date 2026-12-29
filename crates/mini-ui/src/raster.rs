@@ -12,7 +12,7 @@ struct Texture {
 
 /// Runs `frames` editor frames `dt` seconds apart (calling `between` before each) and returns the
 /// last one as RGBA rows of `size * scale` pixels.
-pub fn render(size: (u32, u32), scale: f32, frames: usize, dt: f64, frame: &mut dyn FnMut(&egui::Context), between: &mut dyn FnMut()) -> (u32, u32, Vec<u8>) {
+pub fn render(size: (u32, u32), scale: f32, frames: usize, dt: f64, frame: &mut dyn FnMut(&mut egui::Ui), between: &mut dyn FnMut()) -> (u32, u32, Vec<u8>) {
     let ctx = egui::Context::default();
     crate::setup(&ctx);
     let mut textures: HashMap<TextureId, Texture> = HashMap::new();
@@ -22,25 +22,31 @@ pub fn render(size: (u32, u32), scale: f32, frames: usize, dt: f64, frame: &mut 
         between();
         let mut input = RawInput { screen_rect: Some(screen), time: Some(i as f64 * dt), ..Default::default() };
         input.viewports.insert(ViewportId::ROOT, ViewportInfo { native_pixels_per_point: Some(scale), ..Default::default() });
-        let out = ctx.run(input, |ctx| frame(ctx));
-        for (id, delta) in out.textures_delta.set {
-            let (dsize, pixels): ([usize; 2], Vec<Color32>) = match &delta.image {
-                ImageData::Color(image) => (image.size, image.pixels.clone()),
-                ImageData::Font(font) => (font.size, font.srgba_pixels(None).collect()),
-            };
-            match delta.pos {
-                None => {
-                    textures.insert(id, Texture { size: dsize, pixels });
-                }
-                Some([x0, y0]) => {
-                    if let Some(t) = textures.get_mut(&id) {
-                        for y in 0..dsize[1] {
-                            for x in 0..dsize[0] {
-                                t.pixels[(y0 + y) * t.size[0] + x0 + x] = pixels[y * dsize[0] + x];
+        let mut out = ctx.run_ui(input, &mut *frame);
+        for (id, deltas) in out.textures_delta.set.drain() {
+            for delta in deltas {
+                let (dsize, pixels): ([usize; 2], Vec<Color32>) = match &delta.image {
+                    ImageData::Color(image) => (image.size, image.pixels.clone()),
+                };
+                match delta.pos {
+                    None => {
+                        textures.insert(id, Texture { size: dsize, pixels });
+                    }
+                    Some([x0, y0]) => {
+                        if let Some(t) = textures.get_mut(&id) {
+                            for y in 0..dsize[1] {
+                                for x in 0..dsize[0] {
+                                    t.pixels[(y0 + y) * t.size[0] + x0 + x] = pixels[y * dsize[0] + x];
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+        for id in out.textures_delta.free.drain() {
+            if i + 1 < frames {
+                textures.remove(&id);
             }
         }
         shapes = out.shapes;

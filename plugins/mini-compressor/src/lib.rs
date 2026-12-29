@@ -173,7 +173,7 @@ fn transfer_view(view: &View, kit: &Kit, ui: &mut egui::Ui, rect: Rect) {
     let label = format!("{} · {}", PARAMS[THRESHOLD].text(kit.shared.params.get(THRESHOLD)), PARAMS[RATIO].text(kit.shared.params.get(RATIO)));
     p.text(pos2(plot.left() + 6.0, plot.top() + 4.0), Align2::LEFT_TOP, label, bold(11.0), pal.accent);
 
-    let r = ui.interact(plot, ui.id().with("transfer"), Sense::click_and_drag());
+    let r = ui.interact(plot, ui.scope_id().with("transfer"), Sense::click_and_drag());
     kit.drag_xy(ui, &r, Some(THRESHOLD), None, |pos| (((pos.x - plot.left()) / plot.width()), 0.0));
     kit.wheel(ui, &r, RATIO);
     if r.hovered() || r.dragged() {

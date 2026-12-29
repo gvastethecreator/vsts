@@ -63,6 +63,8 @@ pub struct Preset {
 pub struct Shared {
     pub defs: &'static [ParamDef],
     pub params: Params,
+    // Original plain f32 bits for unchanged controls. Only state I/O uses these.
+    loaded_plain: Box<[AtomicU32]>,
     pub telemetry: Telemetry,
     /// Set while an editor is open; the audio thread only feeds telemetry then.
     pub editor_open: AtomicBool,
@@ -83,6 +85,7 @@ impl Shared {
         Self {
             defs,
             params: Params::new(defs),
+            loaded_plain: defs.iter().map(|_| AtomicU32::new(f32::NAN.to_bits())).collect(),
             telemetry: Telemetry::default(),
             editor_open: AtomicBool::new(false),
             audition: AtomicU32::new(0),
@@ -149,7 +152,16 @@ impl Shared {
     pub fn save_state(&self) -> String {
         let mut out = String::from("mini 1\n");
         for (i, def) in self.defs.iter().enumerate() {
-            out.push_str(&format!("{}={}\n", def.key, def.to_plain(self.params.get(i))));
+            // Converting a saved value to 0..1 and back can round it differently on each save.
+            let normalized = self.params.get(i);
+            let loaded = f32::from_bits(self.loaded_plain[i].load(Ordering::Relaxed));
+            let (min, max) = def.range();
+            let plain = if def.steps() == 0 && (min..=max).contains(&loaded) && def.to_normalized(loaded) == normalized {
+                loaded
+            } else {
+                def.to_plain(normalized)
+            };
+            out.push_str(&format!("{}={plain}\n", def.key));
         }
         out.push_str(&format!("theme={}\n", ["system", "dark", "light"][self.theme() as usize]));
         out.push_str(&format!("surface={}\n", Surface::KEYS[self.surface() as usize]));
@@ -200,6 +212,7 @@ impl Shared {
             let Some(i) = self.defs.iter().position(|d| d.key == key) else { continue };
             let Ok(plain) = value.parse::<f32>() else { continue };
             if plain.is_finite() {
+                self.loaded_plain[i].store(plain.to_bits(), Ordering::Relaxed);
                 self.params.set(i, self.defs[i].to_normalized(plain));
             }
         }
@@ -228,12 +241,18 @@ mod tests {
         a.set_editor_size((800, 500));
         a.memory.lock().unwrap().preset = Some(3);
         let b = Shared::new(&DEFS);
-        b.load_state(&a.save_state());
+        let state = a.save_state();
+        b.load_state(&state);
+        assert_eq!(b.save_state(), state);
         for i in 0..DEFS.len() {
             assert!((DEFS[i].to_plain(a.params.get(i)) - DEFS[i].to_plain(b.params.get(i))).abs() < 1e-3, "{i}");
         }
         assert_eq!((b.theme(), b.surface(), b.editor_size((1, 1))), (Theme::Light, Surface::Layers, (800, 500)));
         assert_eq!(b.memory.lock().unwrap().preset, Some(3));
+        b.load_state("mini 1\nfreq=1234.567\n");
+        assert!(b.save_state().contains("freq=1234.567\n"));
+        b.params.set(1, 0.0);
+        assert!(b.save_state().contains("freq=20\n"));
         b.load_state("mini 1\nmix=NaN\nmix=oops\nnope=3\nmix=50\n");
         assert_eq!(DEFS[0].to_plain(b.params.get(0)), 50.0);
     }

@@ -2,66 +2,74 @@
 
 use mini_core::{Dsp, Engine, Shared};
 
-#[derive(Clone, Copy, Default)]
 pub struct Change {
     pub offset: u32,
-    pub index: u32,
+    pub index: usize,
     pub normalized: f32,
 }
 
-/// A fixed-capacity list on the stack: no allocation in the audio thread.
-pub struct Changes {
-    items: [Change; 256],
-    len: usize,
+impl Change {
+    pub fn apply(self, shared: &Shared) {
+        shared.params.set(self.index, self.normalized);
+    }
 }
 
-impl Changes {
-    pub fn new() -> Self {
-        Self { items: [Change::default(); 256], len: 0 }
+/// Merge VST3's ordered parameter queues. Only the next point of each curve lives on
+/// the stack. Ties keep host order, including multiple points at the same sample.
+pub fn merge<I: Iterator<Item = Change>>(queues: impl Iterator<Item = std::iter::Peekable<I>>) -> impl Iterator<Item = Change> {
+    let mut cursors = [const { None }; crate::MAX_PARAMS];
+    let mut len = 0;
+    for (slot, queue) in cursors.iter_mut().zip(queues) {
+        *slot = Some(queue);
+        len += 1;
     }
+    std::iter::from_fn(move || {
+        let (_, cursor) = cursors[..len].iter_mut().flatten().filter_map(|cursor| {
+            let offset = cursor.peek()?.offset;
+            Some((offset, cursor))
+        }).min_by_key(|(offset, _)| *offset)?;
+        cursor.next()
+    })
+}
 
-    /// Adds a change. When full, later changes are applied at once, at the block start.
-    pub fn push(&mut self, shared: &Shared, change: Change) {
-        if self.len < self.items.len() {
-            self.items[self.len] = change;
-            self.len += 1;
-        } else {
-            shared.params.set(change.index as usize, change.normalized);
+/// Consume the host's points in sample order, rendering each intervening span once.
+pub fn render<D: Dsp>(changes: impl Iterator<Item = Change>, shared: &Shared, engine: &mut Engine<D>, left: &mut [f32], mut right: Option<&mut [f32]>, tempo: f32) {
+    let frames = left.len();
+    let mut pos = 0;
+    for change in changes {
+        let at = (change.offset as usize).min(frames);
+        if at > pos {
+            engine.process(shared, &mut left[pos..at], right.as_deref_mut().map(|r| &mut r[pos..at]), tempo);
+            pos = at;
         }
+        change.apply(shared);
     }
-
-    /// Applies every change at once (parameter flushes without audio).
-    pub fn apply(&mut self, shared: &Shared) {
-        for change in &self.items[..self.len] {
-            shared.params.set(change.index as usize, change.normalized);
-        }
-        self.len = 0;
+    if pos < frames {
+        engine.process(shared, &mut left[pos..], right.map(|r| &mut r[pos..]), tempo);
     }
+}
 
-    /// Applies each change at its offset and renders the audio between them.
-    pub fn render<D: Dsp>(&mut self, shared: &Shared, engine: &mut Engine<D>, left: &mut [f32], mut right: Option<&mut [f32]>, tempo: f32) {
-        let items = &mut self.items[..self.len];
-        // Stable insertion sort: hosts usually send changes already ordered.
-        for i in 1..items.len() {
-            let mut j = i;
-            while j > 0 && items[j - 1].offset > items[j].offset {
-                items.swap(j - 1, j);
-                j -= 1;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_curves_keep_sample_and_host_order() {
+        let queues = [0, 1].into_iter().map(|index| {
+            (0..257).map(move |point| Change {
+                offset: (point * 2 + index as u32).min(512),
+                index,
+                normalized: point as f32 / 256.0,
+            }).peekable()
+        });
+        let mut changes = merge(queues);
+        for point in 0..257 {
+            for index in 0..2 {
+                let change = changes.next().unwrap();
+                assert_eq!(change.index, index);
+                assert_eq!(change.normalized, point as f32 / 256.0);
             }
         }
-        let frames = left.len();
-        let mut pos = 0;
-        for change in items.iter() {
-            let at = (change.offset as usize).min(frames);
-            if at > pos {
-                engine.process(shared, &mut left[pos..at], right.as_deref_mut().map(|r| &mut r[pos..at]), tempo);
-                pos = at;
-            }
-            shared.params.set(change.index as usize, change.normalized);
-        }
-        if pos < frames {
-            engine.process(shared, &mut left[pos..], right.map(|r| &mut r[pos..]), tempo);
-        }
-        self.len = 0;
+        assert!(changes.next().is_none());
     }
 }

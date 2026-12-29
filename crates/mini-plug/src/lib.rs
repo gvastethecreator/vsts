@@ -68,15 +68,18 @@ pub trait Plugin: 'static {
     fn editor(view: &mut Self::View, kit: &Kit, ui: &mut egui::Ui);
 }
 
+// Stack space for one value or automation cursor per parameter.
+const MAX_PARAMS: usize = 64;
+
 pub(crate) fn current_tail<P: Plugin>(shared: &Shared) -> u32 {
-    let mut values = [0.0f32; 64];
+    let mut values = [0.0f32; MAX_PARAMS];
     let n = shared.defs.len().min(values.len());
     shared.plain_values(&mut values[..n]);
     P::tail(&values[..n], shared.sample_rate())
 }
 
 pub(crate) fn current_latency<P: Plugin>(shared: &Shared, sample_rate: f32) -> u32 {
-    let mut values = [0.0f32; 64];
+    let mut values = [0.0f32; MAX_PARAMS];
     let n = shared.defs.len().min(values.len());
     shared.plain_values(&mut values[..n]);
     P::latency(&values[..n], sample_rate)

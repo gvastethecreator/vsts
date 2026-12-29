@@ -31,7 +31,7 @@ use clap_sys::version::CLAP_VERSION;
 use mini_core::{Engine, Kind, ParamDef, Shared};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::events::{Change, Changes};
+use crate::events::{self, Change};
 use crate::{current_latency, current_tail, editor_frame, Plugin, VENDOR};
 
 fn to_clap(def: &ParamDef, normalized: f32) -> f64 {
@@ -261,23 +261,22 @@ impl<P: Plugin> Instance<P> {
     }
 
     /// Supported global parameter values from the host's sample-sorted event list.
-    unsafe fn read_changes(&self, input: *const clap_input_events, changes: &mut Changes) {
-        let Some(list) = input.as_ref() else { return };
-        let (Some(size), Some(get)) = (list.size, list.get) else { return };
-        for i in 0..size(input) {
-            let Some(header) = get(input, i).as_ref() else { continue };
+    unsafe fn changes<'a>(&'a self, input: Option<&'a clap_input_events>) -> impl Iterator<Item = Change> + 'a {
+        let count = input.and_then(|list| list.size.map(|size| size(list))).unwrap_or(0);
+        (0..count).filter_map(move |i| {
+            let list = input?;
+            let header = (list.get?)(list, i).as_ref()?;
             if header.space_id != CLAP_CORE_EVENT_SPACE_ID || header.type_ != CLAP_EVENT_PARAM_VALUE || header.size < size_of::<clap_event_param_value>() as u32 {
-                continue;
+                return None;
             }
             let event = &*(header as *const clap_event_header as *const clap_event_param_value);
             if event.note_id != -1 || event.port_index != -1 || event.channel != -1 || event.key != -1 || !event.value.is_finite() {
-                continue;
+                return None;
             }
-            if let Some(index) = self.index(event.param_id) {
-                let normalized = from_clap(&self.shared.defs[index], event.value);
-                changes.push(&self.shared, Change { offset: header.time, index: index as u32, normalized });
-            }
-        }
+            let index = self.index(event.param_id)?;
+            let normalized = from_clap(&self.shared.defs[index], event.value);
+            Some(Change { offset: header.time, index, normalized })
+        })
     }
 
     unsafe fn send_edits(&self, output: *const clap_output_events) {
@@ -380,11 +379,10 @@ unsafe extern "C" fn process<P: Plugin>(plugin: *const clap_plugin, process: *co
     let this = Instance::<P>::from(plugin);
     let process = &*process;
     this.send_edits(process.out_events);
-    let mut changes = Changes::new();
-    this.read_changes(process.in_events, &mut changes);
+    let changes = this.changes(process.in_events.as_ref());
     let frames = process.frames_count as usize;
     if frames == 0 || process.audio_inputs_count < 1 || process.audio_outputs_count < 1 {
-        changes.apply(&this.shared);
+        changes.for_each(|change| change.apply(&this.shared));
         return CLAP_PROCESS_CONTINUE;
     }
     let Ok(mut engine) = this.engine.try_lock() else { return CLAP_PROCESS_CONTINUE };
@@ -411,7 +409,7 @@ unsafe extern "C" fn process<P: Plugin>(plugin: *const clap_plugin, process: *co
         _ => 120.0,
     };
     let [left, right] = slices;
-    changes.render(&this.shared, engine, left, (channels == 2).then_some(right), tempo);
+    events::render(changes, &this.shared, engine, left, (channels == 2).then_some(right), tempo);
     this.check_tail();
     this.check_latency();
     CLAP_PROCESS_CONTINUE
@@ -563,9 +561,7 @@ unsafe extern "C" fn params_from_text<P: Plugin>(plugin: *const clap_plugin, id:
 unsafe extern "C" fn params_flush<P: Plugin>(plugin: *const clap_plugin, input: *const clap_input_events, output: *const clap_output_events) {
     let this = Instance::<P>::from(plugin);
     // No audio timeline here: apply the values at once.
-    let mut changes = Changes::new();
-    this.read_changes(input, &mut changes);
-    changes.apply(&this.shared);
+    this.changes(input.as_ref()).for_each(|change| change.apply(&this.shared));
     this.send_edits(output);
 }
 
@@ -599,7 +595,16 @@ unsafe extern "C" fn state_load<P: Plugin>(plugin: *const clap_plugin, stream: *
         }
         bytes.extend_from_slice(&buf[..n as usize]);
     }
-    Instance::<P>::from(plugin).shared.load_state(&String::from_utf8_lossy(&bytes));
+    let Ok(state) = std::str::from_utf8(&bytes) else { return false };
+    if state.lines().next() != Some("mini 1") {
+        return false;
+    }
+    let this = Instance::<P>::from(plugin);
+    this.shared.load_state(state);
+    // State loading runs on the main thread. Hosts cache parameter values between scans.
+    if let Some(rescan) = this.host_params.as_ref().and_then(|params| params.rescan) {
+        rescan(this.host, CLAP_PARAM_RESCAN_VALUES);
+    }
     true
 }
 

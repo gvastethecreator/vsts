@@ -16,7 +16,7 @@ use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
-use crate::events::{Change, Changes};
+use crate::events::{self, Change};
 use crate::{current_latency, current_tail, editor_frame, Plugin, VENDOR, VERSION};
 
 fn tuid(bytes: [u8; 16]) -> TUID {
@@ -342,23 +342,24 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
         let data = &*data;
-        let mut changes = Changes::new();
-        if let Some(list) = ComRef::from_raw(data.inputParameterChanges) {
-            for i in 0..list.getParameterCount() {
-                let Some(queue) = ComRef::from_raw(list.getParameterData(i)) else { continue };
-                let Some(index) = self.index(queue.getParameterId()) else { continue };
-                for p in 0..queue.getPointCount() {
-                    let (mut offset, mut value) = (0, 0.0_f64);
-                    if queue.getPoint(p, &mut offset, &mut value) == kResultOk && value.is_finite() {
-                        changes.push(&self.shared, Change { offset: offset.max(0) as u32, index: index as u32, normalized: value as f32 });
-                    }
+        // VST3 provides one queue per changed parameter, each in sample order.
+        const { assert!(P::PARAMS.len() <= crate::MAX_PARAMS) }
+        let list = ComRef::from_raw(data.inputParameterChanges);
+        let queues = (0..list.map_or(0, |list| list.getParameterCount())).filter_map(|i| {
+            let queue = ComRef::from_raw(list?.getParameterData(i))?;
+            let index = self.index(queue.getParameterId())?;
+            Some((0..queue.getPointCount()).filter_map(move |p| {
+                let (mut offset, mut value) = (0, 0.0_f64);
+                if queue.getPoint(p, &mut offset, &mut value) != kResultOk || !value.is_finite() {
+                    return None;
                 }
-            }
-        }
+                Some(Change { offset: offset.max(0) as u32, index, normalized: value as f32 })
+            }))
+        });
         let frames = data.numSamples.max(0) as usize;
         if frames == 0 || data.numInputs < 1 || data.numOutputs < 1 || data.inputs.is_null() || data.outputs.is_null() {
             // Parameter flush without audio: apply the final values.
-            changes.apply(&self.shared);
+            queues.flatten().for_each(|change| change.apply(&self.shared));
             return kResultOk;
         }
         let Ok(mut engine) = self.engine.try_lock() else { return kResultOk };
@@ -385,8 +386,18 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             Some(c) if c.state & ProcessContext_::StatesAndFlags_::kTempoValid as u32 != 0 => c.tempo as f32,
             _ => 120.0,
         };
+        // Hosts can send each block-start edit in a separate queue. Drain these
+        // in host order before keeping a cursor for each remaining curve.
+        let curves = queues.filter_map(|queue| {
+            let mut points = queue.peekable();
+            while let Some(change) = points.next_if(|change| change.offset == 0) {
+                change.apply(&self.shared);
+            }
+            points.peek()?;
+            Some(points)
+        });
         let [left, right] = slices;
-        changes.render(&self.shared, engine, left, (channels == 2).then_some(right), tempo);
+        events::render(events::merge(curves), &self.shared, engine, left, (channels == 2).then_some(right), tempo);
         kResultOk
     }
 

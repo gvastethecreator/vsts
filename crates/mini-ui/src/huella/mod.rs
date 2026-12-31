@@ -2,6 +2,7 @@
 mod controls;
 mod drawing;
 mod monitor;
+mod probe;
 mod scene;
 mod tape;
 
@@ -13,6 +14,8 @@ use controls::*;
 use egui::{self, pos2, vec2, Align2, Color32, Key, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, TextureHandle, Ui};
 use mini_core::Dsp;
 use tape::Tape;
+use windows_sys::core::{w, PCWSTR};
+use windows_sys::Win32::System::Registry::{RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD};
 
 /// Logarithmic sampling shared by the EQ and filter response curves.
 pub fn frequency(i: usize) -> f32 {
@@ -21,16 +24,81 @@ pub fn frequency(i: usize) -> f32 {
 
 #[derive(Clone, Copy)]
 pub enum Effect {
-    Reverb { sync: usize, freeze: usize },
-    Filter { curve: [f32; 257], cutoff: f32, kind: usize, sync: usize },
+    Reverb {
+        sync: usize,
+        freeze: usize,
+    },
+    /// `curve` is the response right now. `base` is the one the knobs set, when modulation moves it.
+    /// `sweep` holds the lowest and highest cutoff the modulation can reach, in Hz.
+    Filter {
+        curve: [f32; 257],
+        base: Option<[f32; 257]>,
+        cutoff: f32,
+        sweep: [f32; 2],
+        kind: usize,
+        sync: usize,
+    },
     Compressor,
-    Saturation { curve: [f32; 257] },
-    Chorus { sync: usize, hz: f32, voices: usize, shape: usize },
-    Equalizer { curve: [f32; 257], gains: [f32; 6], enabled: [bool; 6], movable: [bool; 6] },
-    Delay { ms: [f32; 2], link: usize, sync: usize, right: usize },
+    Saturation {
+        curve: [f32; 257],
+    },
+    /// Voice 1 sets the effective delay scale. Each voice sweeps down by a fraction of its
+    /// own center. Initial phases are in cycles, indexed by channel then voice.
+    Chorus {
+        sync: usize,
+        hz: f32,
+        voices: usize,
+        shape: usize,
+        centers_ms: [f32; 4],
+        sweep: f32,
+        phases: [[f32; 4]; 2],
+    },
+    /// `band` is the response of the selected band alone.
+    Equalizer {
+        curve: [f32; 257],
+        band: [f32; 257],
+        gains: [f32; 6],
+        enabled: [bool; 6],
+        movable: [bool; 6],
+    },
+    /// `mode` is 0 for Normal, 1 for Ping-pong and 2 for Cross.
+    Delay {
+        ms: [f32; 2],
+        link: usize,
+        sync: usize,
+        right: usize,
+        mode: usize,
+    },
+}
+
+/// A measured view beside the main drawing. It opens on demand and starts closed.
+pub enum Lens {
+    None,
+    /// Impulse response and stereo field. `predelay` is in seconds. `fixed` holds the plain
+    /// values that leave only the wet signal in the measurement.
+    Space {
+        width: usize,
+        freeze: usize,
+        predelay: f32,
+        fixed: &'static [(usize, f32)],
+    },
+    /// Static output level in dB for inputs from -60 to 0 dB.
+    Transfer {
+        curve: [f32; 121],
+        knee: f32,
+    },
+    /// One cycle and harmonics of a test tone.
+    Harmonics {
+        fixed: &'static [(usize, f32)],
+    },
+    /// Response in dB right now for a side (0 L, 1 R) and a frequency. Only called while open.
+    Comb {
+        response: Box<dyn Fn(usize, f32) -> f32>,
+    },
 }
 pub struct Panel {
     pub effect: Effect,
+    pub lens: Lens,
     pub axes: [usize; 2],
     pub quick: [usize; 4],
     pub icon: &'static [u8],
@@ -79,6 +147,29 @@ fn reduce_motion() -> bool {
     animate == 0
 }
 
+/// The language picked in any MINI editor, for this Windows user. Host sessions never hold it.
+const LANGUAGE: (PCWSTR, PCWSTR) = (w!("Software\\GVASTE\\MINI"), w!("Spanish"));
+
+/// The picked language or, before any pick, the language of Windows.
+fn spanish() -> bool {
+    use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+    let (mut picked, mut size) = (0u32, 4u32);
+    let data = (&mut picked as *mut u32).cast();
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, LANGUAGE.0, LANGUAGE.1, RRF_RT_REG_DWORD, std::ptr::null_mut(), data, &mut size) == 0 {
+            picked != 0
+        } else {
+            // The low ten bits name the language, whatever the country.
+            GetUserDefaultUILanguage() & 0x3ff == 0x0a
+        }
+    }
+}
+
+fn remember_spanish(on: bool) {
+    let picked = u32::from(on);
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, LANGUAGE.0, LANGUAGE.1, REG_DWORD, (&picked as *const u32).cast(), 4) };
+}
+
 impl Huella {
     pub fn band(&self) -> usize {
         self.print.band.unwrap_or(2)
@@ -86,10 +177,8 @@ impl Huella {
     pub fn show<D: Dsp>(&mut self, k: &Kit, ui: &mut Ui, panel: Panel) {
         let now = ui.input(|i| i.time);
         if self.logo.is_none() {
-            let m = k.memory();
-            self.es = m.spanish;
-            self.still = m.reduce_motion;
-            drop(m);
+            self.es = spanish();
+            self.still = k.memory().reduce_motion;
             self.logo = Some(texture(ui, "wordmark", panel.icon));
             self.checked = now - 2.;
         }
@@ -125,6 +214,9 @@ impl Huella {
                     self.print.band = Some(i);
                 }
             }
+        }
+        if self.page == Page::Main && !k.on(k.shared.bypass_index()) {
+            self.print.measure::<D>(k, &panel, now);
         }
         self.header(ui, &c, k);
         match self.page {
@@ -171,11 +263,6 @@ impl Huella {
         if brand.clicked() {
             self.go(if self.page == Page::About { Page::Main } else { Page::About });
         }
-        if c.button(ui, "lang", c.rect(239., 17., 34., 30.), c.tr("ES", "EN"), false) {
-            self.es = !self.es;
-            k.memory().spanish = self.es;
-            self.fields.close();
-        }
         let bypass = k.shared.bypass_index();
         let off = k.on(bypass);
         let x = if self.page == Page::Main { 680. } else { 583. };
@@ -209,16 +296,18 @@ impl Huella {
             (m.slot, m.preset, !m.undo[m.slot].is_empty(), !m.redo[m.slot].is_empty())
         };
         let match_preset = (0..k.presets.len()).find(|&j| !k.modified(j));
-        let index = match_preset.or(preset).filter(|&j| j < k.presets.len());
+        let initial = match_preset.is_none() && k.initial();
+        let index = match_preset.or(preset).filter(|&j| j < k.presets.len() && !initial);
         let count = k.presets.len();
         let label = match index {
             Some(j) => format!("{}{}", k.presets[j].name, if match_preset.is_none() { "  •" } else { "" }),
+            None if initial => c.tr("Default", "Inicial").into(),
             None => c.tr("Custom", "Personalizado").into(),
         };
-        if c.button(ui, "prev", c.rect(277., 17., 24., 30.), "‹", false) {
+        if c.button(ui, "prev", c.rect(239., 17., 24., 30.), "‹", false) {
             k.load_preset((index.unwrap_or(0) + count - 1) % count)
         }
-        if c.button(ui, "presets", c.rect(302., 17., 124., 30.), &label, false) {
+        if c.button(ui, "presets", c.rect(264., 17., 162., 30.), &label, false) {
             self.go(Page::Presets)
         }
         if c.button(ui, "next", c.rect(427., 17., 24., 30.), "›", false) {
@@ -288,6 +377,8 @@ impl Huella {
                 toggle(ui, c, k, freeze, 129., 58., c.tr("Freeze", "Fijar"));
             }
             Effect::Chorus { sync, .. } => toggle(ui, c, k, sync, 141., 46., "Sync"),
+            // `x` is the band's frequency, two places after its switch.
+            Effect::Equalizer { .. } => toggle(ui, c, k, x - 2, 141., 46., c.tr("On", "Activa")),
             _ => {}
         }
         if let Some(r) = split {
@@ -327,9 +418,9 @@ impl Huella {
             }
             c.text(c.at(187., y), Align2::RIGHT_CENTER, &if db < -75. { "–".into() } else { c.local(db, 1) }, 10., INK, true);
         }
-        c.label(26., 283., "dBFS", 8.5, SOFT);
-        for (x, v) in [(113., "-24"), (134., "-12"), (153., "0")] {
-            c.text(c.at(x, 283.), Align2::CENTER_CENTER, v, 8., SOFT, false);
+        c.label(26., 283., "dBFS", 9., SOFT);
+        for (x, v) in [(113., "−24"), (134., "−12"), (153., "0")] {
+            c.text(c.at(x, 283.), Align2::CENTER_CENTER, v, 9., SOFT, false);
         }
     }
     fn bands(&mut self, ui: &Ui, c: &Canvas, x: f32, y: f32) {
@@ -420,6 +511,12 @@ impl Huella {
             self.still = !self.still;
             k.memory().reduce_motion = self.still;
         }
+        // Named in the language it switches to, so either reader finds it.
+        if c.button(ui, "lang", c.rect(541., 325., 84., 26.), c.tr("Español", "English"), false) {
+            self.es = !self.es;
+            remember_spanish(self.es);
+            self.fields.close();
+        }
     }
     fn transport<D: Dsp>(&mut self, ui: &Ui, c: &Canvas, k: &Kit) {
         let t = &mut self.tape;
@@ -461,6 +558,11 @@ impl Huella {
         };
         c.text(c.at(75., 394.), Align2::LEFT_CENTER, state, 12., INK, true);
         c.label(75., 413., &format!("{:.0} BPM · {} s", t.tempo, c.local(t.duration(), 1)), 10., SOFT);
+        let lag = k.shared.telemetry.latency.load(std::sync::atomic::Ordering::Relaxed);
+        if lag > 0 {
+            let ms = lag as f32 * 1000. / k.shared.sample_rate();
+            c.label(75., 428., &format!("{} {} ms", c.tr("Latency", "Latencia"), c.local(ms, 1)), 10., SOFT);
+        }
         c.label(193., 381., c.tr("Pick a hit to isolate", "Elegí un golpe para aislar"), 10., SOFT);
         if c.button(ui, "all", c.rect(498., 372., 96., 20.), c.tr("Whole phrase", "Frase entera"), t.whole) {
             t.whole = t.selected.is_some() || !t.whole;
@@ -512,7 +614,9 @@ impl Huella {
             c.line(pos2(x, wave.center().y - h), pos2(x, wave.center().y + h), 1.05, col);
         }
         if t.monitor.playing() && !self.reduced && !self.still {
-            let x = wave.left() + wave.width() * (t.position() as f32 / t.rate / 4.).min(1.);
+            // The cue starts at the selected hit. It rests at the end while the tail rings out.
+            let at = (range.start + t.position()).min(range.end);
+            let x = wave.left() + wave.width() * at as f32 / t.len().max(1) as f32;
             c.line(pos2(x, wave.top()), pos2(x, wave.bottom()), 1.5, WHITE);
         }
         c.focus(&r);
@@ -528,7 +632,7 @@ impl Huella {
             let x = 646.5 + j as f32 * 2.;
             c.line(c.at(x, 394. - h * 0.7), c.at(x, 394. + h * 0.7), 1., tone);
         }
-        c.focus(&r);
+        c.focus_on(&r, t.difference);
         if r.clicked() {
             t.difference = !t.difference;
             if t.monitor.playing() {

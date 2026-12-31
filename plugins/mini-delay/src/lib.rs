@@ -4,7 +4,7 @@
 mod dsp;
 
 use mini_plug::{egui,Info,Kit,ParamDef,Plugin,Preset,Unit};
-use mini_plug::mini_ui::huella::{Huella,Effect,Panel};
+use mini_plug::mini_ui::huella::{Huella,Effect,Lens,Panel};
 
 pub use dsp::{Delay, Mode};
 
@@ -97,13 +97,14 @@ impl Plugin for MiniDelay {
         use param::*;
         let mut params = [0.; PARAMS.len()];
         kit.shared.plain_values(&mut params);
-        let (l, r) = dsp::times_ms(&params, kit.shared.telemetry.tempo.get().max(1.));
+        let (l, r) = dsp::times_ms(&params, kit.tempo());
         let (left, right) = if kit.on(SYNC) { (NOTE_L, NOTE_R) } else { (TIME_L, TIME_R) };
         view.show::<Delay>(
             kit,
             ui,
             Panel {
-                effect: Effect::Delay { ms: [l, r], link: LINK, sync: SYNC, right },
+                effect: Effect::Delay { ms: [l, r], link: LINK, sync: SYNC, right, mode: kit.plain(MODE) as usize },
+                lens: Lens::None,
                 axes: [left, FEEDBACK],
                 quick: [HIGH_CUT, WIDTH, MIX, OUTPUT],
                 icon: include_bytes!("../../../crates/mini-ui/assets/delay.png"),

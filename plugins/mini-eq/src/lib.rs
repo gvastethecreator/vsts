@@ -3,7 +3,7 @@
 
 mod dsp;
 
-use mini_plug::mini_ui::huella::{Effect, Huella, Panel};
+use mini_plug::mini_ui::huella::{Effect, Huella, Lens, Panel};
 use mini_plug::{egui, Info, Kit, ParamDef, Plugin, Preset, Unit};
 
 pub use dsp::{analog_db, design, Band, BandType, Biquad, Eq, BANDS};
@@ -111,12 +111,27 @@ impl Plugin for MiniEq {
                 .map(|(_, (n, c))| c[..*n].iter().map(|s| s.db(freq, rate)).sum::<f32>())
                 .sum()
         });
+        let (sections, own) = &coeffs[view.band()];
+        let band = std::array::from_fn(|i| {
+            let freq = mini_plug::mini_ui::huella::frequency(i);
+            own[..*sections].iter().map(|s| s.db(freq, rate)).sum()
+        });
+        // Cuts and notches ignore Gain. Offer the control that shapes them.
+        let kind = bands[view.band()].kind;
+        let second = if kind.has_gain() {
+            GAIN
+        } else if kind.is_cut() {
+            SLOPE
+        } else {
+            TYPE
+        };
         view.show::<Eq>(
             kit,
             ui,
             Panel {
-                effect: Effect::Equalizer { curve, gains, enabled, movable },
-                axes: [base + FREQ, base + GAIN],
+                effect: Effect::Equalizer { curve, band, gains, enabled, movable },
+                lens: Lens::None,
+                axes: [base + FREQ, base + second],
                 quick: [base + Q, SCALE, MIX, OUTPUT],
                 icon: include_bytes!("../../../crates/mini-ui/assets/eq.png"),
                 hint: ["Band", "Banda"],

@@ -2,7 +2,7 @@
 
 mod dsp;
 
-use mini_plug::mini_ui::huella::{Effect, Huella, Panel};
+use mini_plug::mini_ui::huella::{Effect, Huella, Lens, Panel};
 use mini_plug::{egui, Info, Kit, ParamDef, Plugin, Preset, Unit};
 
 pub use dsp::Reverb;
@@ -86,12 +86,16 @@ impl Plugin for MiniReverb {
 
     fn editor(view: &mut Huella, kit: &Kit, ui: &mut egui::Ui) {
         use param::*;
-
+        let mut values = [0.; PARAMS.len()];
+        kit.shared.plain_values(&mut values);
+        let predelay = dsp::predelay_ms(&values, kit.tempo()) * 0.001;
         view.show::<Reverb>(
             kit,
             ui,
             Panel {
                 effect: Effect::Reverb { sync: PREDELAY_SYNC, freeze: FREEZE },
+                // The measurement hears only the wet path at unity.
+                lens: Lens::Space { width: WIDTH, freeze: FREEZE, predelay, fixed: &[(MIX, 100.), (OUTPUT, 0.), (DUCKING, 0.)] },
                 axes: [DECAY, SIZE],
                 quick: [if kit.on(PREDELAY_SYNC) { PREDELAY_NOTE } else { PREDELAY }, DAMPING, MIX, OUTPUT],
                 icon: include_bytes!("../../../crates/mini-ui/assets/reverb.png"),

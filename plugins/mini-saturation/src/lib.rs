@@ -3,7 +3,7 @@
 
 mod dsp;
 
-use mini_plug::mini_ui::huella::{Effect, Huella, Panel};
+use mini_plug::mini_ui::huella::{Effect, Huella, Lens, Panel};
 use mini_plug::{egui, Info, Kit, ParamDef, Plugin, Preset, Unit};
 
 pub use dsp::{auto_gain, transfer, Saturation, Shape};
@@ -72,6 +72,7 @@ impl Plugin for MiniSaturation {
         let curve = std::array::from_fn(|i| transfer(shape, drive, bias, i as f32 / 128. - 1.) * gain);
         view.show::<Saturation>(kit,ui,Panel{
             effect:Effect::Saturation{curve},
+            lens:Lens::Harmonics{fixed:&[(OUTPUT,0.)]},
             axes:[DRIVE,BIAS], quick:[TONE,LOW_CUT,MIX,OUTPUT],
             icon:include_bytes!("../../../crates/mini-ui/assets/saturation.png"),
             hint:["Bend the wave","Doblá la onda"],

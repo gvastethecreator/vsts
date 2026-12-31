@@ -5,10 +5,12 @@ use std::sync::atomic::Ordering;
 
 pub(super) const BINS: usize = 200;
 
-/// History belongs to the window. The processor publishes only its existing rings.
+/// History belongs to the window. Reduction and output have the same sample positions.
 pub(super) struct Tape {
     frames: VecDeque<[f32; 4]>,
     batch: Vec<[f32; 4]>,
+    reduction: VecDeque<f32>,
+    reduction_batch: Vec<f32>,
     cursor: Option<usize>,
     pub rate: f32,
     pub tempo: f32,
@@ -34,6 +36,8 @@ impl Default for Tape {
         Self {
             frames: VecDeque::new(),
             batch: Vec::with_capacity(mini_core::RING),
+            reduction: VecDeque::new(),
+            reduction_batch: Vec::new(),
             cursor: None,
             rate: 0.,
             tempo: 120.,
@@ -59,11 +63,25 @@ impl Tape {
     pub fn len(&self) -> usize {
         self.frames.len()
     }
+    /// Samples in a full history. Until it fills, time axes keep their scale and stay part empty.
+    pub fn window(&self) -> usize {
+        (self.rate * 4.) as usize
+    }
     pub fn duration(&self) -> f32 {
         self.len() as f32 / self.rate
     }
     pub fn sample(&self, i: usize) -> [f32; 4] {
         self.frames.get(i).copied().unwrap_or_default()
+    }
+    pub fn reduction_peak(&self, span: std::ops::Range<usize>) -> f32 {
+        if self.selected.is_some() {
+            // The cue renderer already removed its leading delay.
+            let end = span.end.min(self.monitor.reduction.len());
+            self.monitor.reduction[span.start.min(end)..end].iter().copied().fold(0., f32::max)
+        } else {
+            let end = (span.end + self.latency).min(self.reduction.len());
+            self.reduction.range((span.start + self.latency).min(end)..end).copied().fold(0., f32::max)
+        }
     }
     pub fn output(&self, i: usize) -> [f32; 2] {
         let [l, r] = if self.selected.is_some() {
@@ -86,6 +104,15 @@ impl Tape {
         }
         self.sample(span.start + i)
     }
+    /// Loudest input and output of the newest stretch, both over the same moment of sound.
+    pub fn recent(&self, seconds: f32) -> [f32; 2] {
+        let end = self.len().saturating_sub(self.latency);
+        let start = end.saturating_sub((self.rate * seconds) as usize);
+        (start..end).fold([0.; 2], |[input, output], i| {
+            let ([a, b, ..], [_, _, l, r]) = (self.sample(i), self.sample(i + self.latency));
+            [input.max(a.abs()).max(b.abs()), output.max(l.abs()).max(r.abs())]
+        })
+    }
     pub fn display_len(&self) -> usize {
         if self.selected.is_some() {
             self.monitor.preview.len()
@@ -104,7 +131,7 @@ impl Tape {
         let t = &s.telemetry;
         // Do not replay a previous window's ring on reopen.
         let mut cursor = self.cursor.unwrap_or_else(|| t.input[0].written());
-        let overrun = t.read(&mut cursor, &mut self.batch);
+        let (overrun, latency) = t.read_history(&mut cursor, &mut self.batch, Some(&mut self.reduction_batch));
         self.cursor = Some(cursor);
         self.fresh = !self.batch.is_empty();
         let held = self.selected.is_some() || self.monitor.playing() || self.restart.is_some();
@@ -131,16 +158,22 @@ impl Tape {
             *l = (*l * 0.94).max(p);
         }
         if self.fresh && !held {
-            if overrun {
-                self.frames.clear()
+            let discontinuity = overrun || self.latency != latency as usize;
+            if discontinuity {
+                self.frames.clear();
+                self.reduction.clear();
             }
             self.tempo = t.tempo.get().max(1.);
-            self.latency = t.latency.load(Ordering::Relaxed) as usize;
-            let max = (self.rate * 4.) as usize;
+            self.latency = latency as usize;
+            let max = self.window();
             let drop = (self.frames.len() + self.batch.len()).saturating_sub(max).min(self.frames.len());
             self.frames.drain(..drop);
             self.frames.extend(self.batch.iter().copied());
-            if overrun || now - self.last >= 0.05 || now < self.last {
+            if !self.reduction_batch.is_empty() {
+                self.reduction.drain(..drop);
+                self.reduction.extend(self.reduction_batch.iter().copied());
+            }
+            if discontinuity || now - self.last >= 0.05 || now < self.last {
                 self.analyze();
                 self.last = now;
             }
@@ -198,7 +231,7 @@ impl Tape {
         }
         self.save_values(s);
         let range = self.range();
-        let mut sound = vec![[0.; 2]; (self.rate * 4.) as usize];
+        let mut sound = vec![[0.; 2]; self.window()];
         for (i, j) in range.enumerate().take(sound.len()) {
             let [l, r, ..] = self.sample(j);
             sound[i] = [l, r];

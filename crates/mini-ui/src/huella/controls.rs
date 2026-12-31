@@ -7,6 +7,10 @@ pub(super) const DARK: Color32 = Color32::from_gray(30);
 pub(super) const BLACK: Color32 = Color32::BLACK;
 pub(super) const WHITE: Color32 = Color32::WHITE;
 pub(super) const GREEN: Color32 = Color32::from_rgb(82, 203, 125);
+/// The right channel next to the left one.
+pub(super) const SIDE: Color32 = Color32::from_gray(140);
+/// Measured amounts: reduction, even harmonics and live levels.
+pub(super) const GOLD: Color32 = Color32::from_rgb(222, 206, 68);
 
 pub(super) struct Canvas {
     pub p: Painter,
@@ -43,8 +47,12 @@ impl Canvas {
         self.p.line_segment([a, b], Stroke::new(self.scale * w, c));
     }
     pub fn focus(&self, r: &Response) {
+        self.focus_on(r, false);
+    }
+    /// A lit control is as bright as the focus bar, so the bar moves just below it.
+    pub fn focus_on(&self, r: &Response, lit: bool) {
         if r.has_focus() {
-            let rect = r.rect;
+            let rect = r.rect.translate(vec2(0., if lit { 4. } else { 0. }));
             self.p.rect_filled(Rect::from_min_max(rect.left_bottom() - vec2(0., 2.), rect.right_bottom()), 0, WHITE);
         }
     }
@@ -61,7 +69,7 @@ impl Canvas {
             self.p.rect_filled(rect, 3, if on { INK } else { DARK });
         }
         self.text(rect.center(), Align2::CENTER_CENTER, label, 11., if on { BLACK } else { INK }, true);
-        self.focus(&r);
+        self.focus_on(&r, on);
         r.clicked()
     }
     pub fn pin(&self, at: Pos2, n: Option<usize>, on: bool) {
@@ -74,14 +82,13 @@ impl Canvas {
         }
     }
     pub fn local(&self, n: f32, digits: usize) -> String {
-        let mut s = format!("{n:.digits$}");
-        if s.contains('.') {
-            s = s.trim_end_matches('0').trim_end_matches('.').into();
-        }
-        if self.es {
-            s = s.replace('.', ",")
-        }
-        s
+        self.number(&format!("{n:.digits$}"))
+    }
+    /// A formatted number as people write it: no idle zeros, a true minus, the language's mark.
+    pub fn number(&self, s: &str) -> String {
+        let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s };
+        let s = if s == "-0" { "0" } else { s };
+        s.replace('-', "−").replace('.', if self.es { "," } else { "." })
     }
 }
 
@@ -146,16 +153,12 @@ impl Fields {
         } else {
             (s.as_str(), "")
         };
-        let mut num = if d.steps() != 0 { translate(c, num).to_owned() } else { num.to_owned() };
-        if num.contains('.') && d.steps() == 0 {
-            num = num.trim_end_matches('0').trim_end_matches('.').to_owned();
-        }
-        if c.es {
-            num = num.replace('.', ",");
-        }
+        let num = if d.steps() != 0 { translate(c, num).to_owned() } else { c.number(num) };
         let is_toggle = matches!(d.kind, Kind::Toggle);
         if is_toggle {
             let selected = k.on(i);
+            // A switch weighs less than a slider in the detail grid.
+            let rect = Rect::from_center_size(rect.center(), vec2(rect.width(), rect.height().min(28. * c.scale)));
             let r = c.respond(ui, d.key, rect);
             c.p.rect_filled(
                 rect,
@@ -172,7 +175,7 @@ impl Fields {
             if r.clicked() {
                 k.set(i, if selected { 0. } else { 1. })
             }
-            c.focus(&r);
+            c.focus_on(&r, selected);
             return;
         }
         let rail = Rect::from_min_max(pos2(x, rect.bottom() - 19. * sz), rect.max);
@@ -184,7 +187,7 @@ impl Fields {
         let editing = self.edit.as_ref().is_some_and(|v| v.0 == i);
         if editing {
             let mut field = self.edit.take().unwrap();
-            let valid = d.parse(&field.1.replace(',', "."));
+            let valid = d.parse(&field.1.replace(',', ".").replace('−', "-"));
             c.p.rect_filled(edit, 3, DARK);
             let te = egui::TextEdit::singleline(&mut field.1)
                 .id(id.with("input"))
@@ -208,7 +211,7 @@ impl Fields {
                 ui.memory_mut(|m| m.request_focus(id));
             } else if ui.input(|ctx| ctx.key_pressed(Key::Enter)) {
                 // A keystroke and Enter can arrive in the same UI frame.
-                if let Some(v) = d.parse(&field.1.replace(',', ".")) {
+                if let Some(v) = d.parse(&field.1.replace(',', ".").replace('−', "-")) {
                     k.set(i, v);
                     ui.memory_mut(|m| m.request_focus(id));
                 } else {
@@ -304,21 +307,16 @@ impl Fields {
             }
         }
         key_step(ui, &r, k, i);
-        let delta = ui.input(|ctx| {
-            ctx.events
-                .iter()
-                .find_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None })
-                .unwrap_or(0.)
-        });
+        let delta = crate::kit::notches(ui);
         if r.hovered() && delta != 0. {
             let step = if d.steps() > 0 {
-                1. / d.steps() as f32
+                delta.signum() / d.steps() as f32
             } else if ui.input(|ctx| ctx.modifiers.shift) {
-                0.001
+                delta * 0.001
             } else {
-                0.01
+                delta * 0.01
             };
-            k.step(i, (norm + delta.signum() * step).clamp(0., 1.), ui.input(|ctx| ctx.time));
+            k.step(i, (norm + step).clamp(0., 1.), ui.input(|ctx| ctx.time));
         }
         c.focus(&r);
     }
@@ -386,6 +384,8 @@ pub(super) fn translate<'a>(c: &Canvas, s: &'a str) -> &'a str {
         "Output" => "Salida",
         "Cross" => "Cruzado",
         "1 bar" => "1 compás",
+        "2 bars" => "2 compases",
+        "4 bars" => "4 compases",
         "Decay" => "Caída",
         "Size" => "Tamaño",
         "Pre-delay" => "Previa",
@@ -442,7 +442,7 @@ pub(super) fn translate<'a>(c: &Canvas, s: &'a str) -> &'a str {
         "Soft Clip" => "Recorte suave",
         "Hard Clip" => "Recorte duro",
         "Fold" => "Pliegue",
-        "Off" => "Sin efecto",
+        "Off" => "No",
         "Rate" => "Velocidad",
         "Note" => "Nota",
         "Depth" => "Profundidad",

@@ -3,7 +3,7 @@
 
 mod dsp;
 
-use mini_plug::mini_ui::huella::{Effect, Huella, Panel};
+use mini_plug::mini_ui::huella::{Effect, Huella, Lens, Panel};
 use mini_plug::{egui, Info, Kit, ParamDef, Plugin, Preset, Unit};
 
 pub use dsp::{curve, Compressor};
@@ -78,9 +78,18 @@ impl Plugin for MiniCompressor {
 
     fn editor(view: &mut Huella, kit: &Kit, ui: &mut egui::Ui) {
         use param::*;
-
+        let mut values = [0.; PARAMS.len()];
+        kit.shared.plain_values(&mut values);
+        let (makeup, mix, knee) = (dsp::makeup_db(&values), values[MIX] / 100., values[KNEE]);
+        // The static curve as it leaves the effect: makeup on the compressed part, then Mix.
+        let transfer = std::array::from_fn(|i| {
+            let x = i as f32 * 0.5 - 60.;
+            let gain = curve(x, values[THRESHOLD], values[RATIO], knee) - x + makeup;
+            x + 20. * (1. - mix + mix * 10f32.powf(gain / 20.)).log10()
+        });
         view.show::<Compressor>(kit,ui,Panel{
             effect:Effect::Compressor,
+            lens:Lens::Transfer{curve:transfer,knee},
             axes:[THRESHOLD,RATIO], quick:[ATTACK,RELEASE,MIX,OUTPUT],
             icon:include_bytes!("../../../crates/mini-ui/assets/compressor.png"),
             hint:["Press down the peaks","Bajá los picos"],

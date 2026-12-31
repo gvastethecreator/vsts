@@ -269,7 +269,7 @@ impl Cast {
                 s.line((112. - r, 27.), (112. + r, 27.), 1.1, INK);
                 s.line((112., 27. - r), (112., 27. + r), 1.1, INK);
             }
-            Effect::Chorus { voices, .. } => {
+            Effect::Chorus { voices, centers_ms, .. } => {
                 s.slab(78.6, 57., 2.8, 25., 1., INK);
                 s.slab(69., 80., 22., 4., 2., INK);
                 s.arc(80., 54., 13., -12., 2.35, WHITE);
@@ -283,7 +283,7 @@ impl Cast {
                 for j in (0..voices).rev() {
                     let d = if j % 2 == 0 { 1. } else { -1. };
                     let back = j > 1;
-                    let v = k.shared.telemetry.meters[j].get() / k.plain(p.quick[0]).max(0.01);
+                    let v = k.shared.telemetry.meters[j].get() / centers_ms[0];
                     if tick {
                         q[j + 1] += ((v - 0.8) * level - q[j + 1]) * 0.4;
                     }

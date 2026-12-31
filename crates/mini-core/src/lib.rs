@@ -40,7 +40,6 @@ impl Surface {
 #[derive(Default)]
 pub struct EditorMemory {
     /// Per-instance UI preference. Never part of host state.
-    pub spanish: bool,
     pub reduce_motion: bool,
     /// 0 = A, 1 = B.
     pub slot: usize,

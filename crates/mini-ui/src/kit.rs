@@ -48,6 +48,16 @@ impl<'a> Kit<'a> {
         self.plain(index) >= 0.5
     }
 
+    /// Host tempo. 120 until the first processed block, the same default as the engine.
+    pub fn tempo(&self) -> f32 {
+        let bpm = self.shared.telemetry.tempo.get();
+        if bpm > 0. {
+            bpm
+        } else {
+            120.
+        }
+    }
+
     fn values(&self) -> Vec<f32> {
         (0..self.shared.defs.len()).map(|i| self.shared.params.get(i)).collect()
     }
@@ -213,6 +223,13 @@ impl<'a> Kit<'a> {
         (0..want.len()).any(|i| i != bypass && (self.shared.params.get(i) - want[i]).abs() > 1e-4)
     }
 
+    /// Every parameter at its factory value.
+    pub(crate) fn initial(&self) -> bool {
+        let at_default =
+            |(i, d): (usize, &mini_core::ParamDef)| (self.shared.params.get(i) - d.default_normalized()).abs() <= 1e-4;
+        self.shared.defs.iter().enumerate().filter(|(i, _)| *i != self.shared.bypass_index()).all(at_default)
+    }
+
     pub fn drag_xy(&self, ui: &Ui, r: &egui::Response, x: Option<usize>, y: Option<usize>, at: impl Fn(Pos2) -> (f32, f32)) {
         let axes = [x, y];
         if r.drag_started() {
@@ -245,10 +262,10 @@ impl<'a> Kit<'a> {
         if !r.hovered() {
             return;
         }
-        let (scroll, fine, now) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.shift, i.time));
+        let (scroll, (fine, now)) = (notches(ui), ui.input(|i| (i.modifiers.shift, i.time)));
         if scroll != 0.0 {
             let unit = if fine { 0.005 } else { 0.03 };
-            let value = (self.shared.params.get(index) + scroll.signum() * unit).clamp(0.0, 1.0);
+            let value = (self.shared.params.get(index) + scroll * unit).clamp(0.0, 1.0);
             self.step(index, value, now);
         }
     }
@@ -280,6 +297,19 @@ impl<'a> Kit<'a> {
         }
         None
     }
+}
+
+/// Wheel notches in this frame, up positive. A touchpad sends fractions of one.
+/// Egui's smoothed scroll spreads a notch over many frames and turns sideways with Shift.
+pub(crate) fn notches(ui: &Ui) -> f32 {
+    ui.input(|i| {
+        let notch = |e: &egui::Event| match e {
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y / 50.0,
+            egui::Event::MouseWheel { delta, .. } => delta.y,
+            _ => 0.0,
+        };
+        i.events.iter().map(notch).sum()
+    })
 }
 
 /// Clamps a logical size into the allowed range.

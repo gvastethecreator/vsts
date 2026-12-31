@@ -1,6 +1,6 @@
 Fonts in this folder, under the SIL Open Font License 1.1 (text below):
 
-- Inter-Regular / Medium / SemiBold-subset.ttf: subsets of Inter (Latin basics, digits remapped to
+- Inter-Regular / Medium / SemiBold-subset.ttf: subsets of Inter (Latin basics and Spanish, digits remapped to
   the tabular figures), used for the MiniLoud editor.
   Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 

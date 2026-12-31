@@ -3,7 +3,7 @@
 
 mod dsp;
 
-use mini_plug::mini_ui::huella::{Effect, Huella, Panel};
+use mini_plug::mini_ui::huella::{Effect, Huella, Lens, Panel};
 use mini_plug::{egui, Info, Kit, ParamDef, Plugin, Preset, Unit};
 
 pub use dsp::{response_db, Filter, Slope, Type};
@@ -99,22 +99,30 @@ impl Plugin for MiniFilter {
         let kind = Type::from_plain(kit.plain(TYPE));
         let slope = Slope::from_plain(kit.plain(SLOPE));
         let fc = kit.shared.telemetry.meters[0].get();
-        let cutoff = if fc > 0. && (kit.plain(ENV_AMOUNT) != 0. || kit.plain(LFO_AMOUNT) != 0.) { fc } else { kit.plain(CUTOFF) };
-        let curve = std::array::from_fn(|i| {
-            response_db(
-                kind,
-                slope,
-                kit.plain(RESONANCE),
-                cutoff,
-                mini_plug::mini_ui::huella::frequency(i),
-                kit.shared.sample_rate(),
-            )
-        });
+        let (set, rate) = (kit.plain(CUTOFF), kit.shared.sample_rate());
+        let (lfo, env) = (kit.plain(LFO_AMOUNT) / 100. * dsp::LFO_OCTAVES, kit.plain(ENV_AMOUNT) / 100. * dsp::ENV_OCTAVES);
+        let moving = fc > 0. && (lfo != 0. || env != 0.);
+        let cutoff = if moving { fc } else { set };
+        let respond = |cutoff: f32| {
+            std::array::from_fn(|i| {
+                response_db(kind, slope, kit.plain(RESONANCE), cutoff, mini_plug::mini_ui::huella::frequency(i), rate)
+            })
+        };
+        let reach = |octaves: f32| (set * octaves.exp2()).clamp(20., dsp::max_cutoff(rate).min(20000.));
+        let sweep = [reach(env.min(0.) - lfo.abs()), reach(env.max(0.) + lfo.abs())];
         view.show::<Filter>(
             kit,
             ui,
             Panel {
-                effect: Effect::Filter { curve, cutoff, kind: TYPE, sync: LFO_SYNC },
+                effect: Effect::Filter {
+                    curve: respond(cutoff),
+                    base: moving.then(|| respond(set)),
+                    cutoff,
+                    sweep,
+                    kind: TYPE,
+                    sync: LFO_SYNC,
+                },
+                lens: Lens::None,
                 axes: [CUTOFF, RESONANCE],
                 quick: [DRIVE, ENV_AMOUNT, MIX, OUTPUT],
                 icon: include_bytes!("../../../crates/mini-ui/assets/filter.png"),

@@ -25,8 +25,10 @@ EQ, saturation and chorus/flanger. Windows x64.
 
 ## Huella editor
 
-Open the wordmark for About, its animated scene and Reduce motion. Windows animation preferences
-take precedence. Switch between English and Spanish with ES or EN. The editor stays black. Theme
+Open the wordmark for About, its animated scene, Reduce motion and the language switch. Windows
+animation preferences take precedence. The editor opens in Spanish on a Spanish Windows and in
+English on any other. Choose Español or English in About to change it. Windows keeps that choice for
+every MINI editor the next time it opens. Sessions never store it. The editor stays black. Theme
 and surface fields still round-trip through existing sessions. Automation names remain in English.
 
 Drag the graph or use Tab, the arrow keys and Shift for fine steps. Click a value to enter a number

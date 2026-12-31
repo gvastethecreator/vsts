@@ -7,10 +7,10 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use windows_sys::Win32::Media::Audio::*;
 
-/// Processed samples and the first DSP meter sampled at each 512-frame block.
+/// Processed samples and their optional gain reduction, both trimmed by the engine delay.
 struct Render {
     samples: Vec<[f32; 2]>,
-    meter: Vec<f32>,
+    reduction: Vec<f32>,
 }
 
 #[derive(Default)]
@@ -20,7 +20,7 @@ pub(super) struct Monitor {
     job: Option<JoinHandle<bool>>,
     pub failed: bool,
     pub preview: Vec<[f32; 2]>,
-    pub meter: Vec<f32>,
+    pub reduction: Vec<f32>,
     result: Option<std::sync::mpsc::Receiver<Render>>,
     listening: bool,
 }
@@ -33,7 +33,7 @@ impl Monitor {
     pub fn poll(&mut self) {
         if let Some(samples) = self.result.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.preview = samples.samples;
-            self.meter = samples.meter;
+            self.reduction = samples.reduction;
             self.result = None;
         }
         if self.job.as_ref().is_some_and(|t| t.is_finished()) {
@@ -80,7 +80,7 @@ impl Monitor {
                 let mut preview = Vec::with_capacity(audio.len());
                 let mut stereo = if listen { Vec::with_capacity(audio.len() * 2) } else { Vec::new() };
                 let lag = lag as usize;
-                let mut meter = Vec::with_capacity((audio.len() + lag).div_ceil(512));
+                let mut reduction = if engine.dsp.reduction_buffer().is_some() { Vec::with_capacity(audio.len()) } else { Vec::new() };
                 for offset in (0..audio.len() + lag).step_by(512) {
                     if cancelled.load(Ordering::Acquire) {
                         return true;
@@ -90,14 +90,16 @@ impl Monitor {
                         [left[i], right[i]] = audio.get(offset + i).copied().unwrap_or_default();
                     }
                     engine.process(&patch, &mut left[..n], Some(&mut right[..n]), tempo);
-                    meter.push(patch.telemetry.meters[0].get());
-                    patch.telemetry.meters[0].set(0.);
+                    let history = engine.dsp.reduction_buffer();
                     for i in 0..n {
                         if offset + i < lag {
                             continue;
                         }
                         let j = offset + i - lag;
                         preview.push([left[i], right[i]]);
+                        if let Some(db) = &history {
+                            reduction.push(db[i]);
+                        }
                         if !listen {
                             continue;
                         }
@@ -108,7 +110,7 @@ impl Monitor {
                         }
                     }
                 }
-                if send.send(Render { samples: preview, meter }).is_err() || !listen || cancelled.load(Ordering::Acquire) {
+                if send.send(Render { samples: preview, reduction }).is_err() || !listen || cancelled.load(Ordering::Acquire) {
                     return true;
                 }
                 output(&stereo, rate as u32, &cancelled, &position)

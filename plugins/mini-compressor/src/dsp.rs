@@ -211,7 +211,7 @@ impl Dsp for Compressor {
             *l = out[0];
             *r = out[1];
         }
-        // The editor reads these and sets them back to 0 ("since the last frame").
+        // The editor resets peak reduction each frame. Detector and output peaks accumulate until reset.
         let m = &ctx.telemetry.meters;
         m[0].set(m[0].get().max(-most_reduction));
         m[1].set(m[1].get().max(most_level));

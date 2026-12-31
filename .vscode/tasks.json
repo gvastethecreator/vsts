@@ -5,7 +5,7 @@
       "label": "Test",
       "type": "process",
       "command": "cargo",
-      "args": ["test", "--workspace"],
+      "args": ["test", "--workspace", "--locked"],
       "group": { "kind": "test", "isDefault": true },
       "problemMatcher": []
     },

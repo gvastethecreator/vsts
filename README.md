@@ -16,7 +16,8 @@ EQ, saturation and chorus/flanger. Windows x64.
 
 ## Work
 
-- Tests: `cargo test --workspace` (or `-p mini-<plugin>`).
+- Tests: `cargo test --workspace --locked` (or replace `--workspace` with `-p mini-<plugin>`).
+- Set `CARGO_TARGET_DIR` to put builds and the `bundled` folder on another drive.
 - Editor preview: `cargo run -p mini-reverb --example preview` opens a window fed by a test signal.
 - For a headless screenshot, add `-- --shot file.png [--size WxH] [key=value ...]` to the preview command.
 - Host check: bundle, then run GOAT's worker on the bundle or a copy in a test folder:

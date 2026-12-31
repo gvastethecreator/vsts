@@ -25,16 +25,17 @@ fn main() {
     }
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut build = Command::new(cargo);
-    build.args(["build", "--release", "--lib"]);
+    build.args(["build", "--locked", "--release", "--lib"]);
     for name in &names {
         build.args(["-p", name]);
     }
     if !build.status().expect("run cargo").success() {
         exit(1);
     }
-    let out = root().join("target/bundled");
+    let target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root().join("target"));
+    let out = target.join("bundled");
     for name in &names {
-        let dll = root().join("target/release").join(format!("{}.dll", name.replace('-', "_")));
+        let dll = target.join("release").join(format!("{}.dll", name.replace('-', "_")));
         let vst3 = out.join(format!("{name}.vst3/Contents/x86_64-win"));
         fs::create_dir_all(&vst3).expect("create bundle folders");
         copy(&dll, &vst3.join(format!("{name}.vst3")));

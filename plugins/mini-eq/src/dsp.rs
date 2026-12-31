@@ -394,7 +394,7 @@ impl Dsp for Eq {
                 self.update();
             }
             self.counter = (self.counter + 1) % UPDATE;
-            let mix = self.mix.next();
+            let mix = self.mix.next() as f64;
             let dry = [*l as f64, *r as f64];
             let mut y = dry;
             for (i, live) in self.bands.iter_mut().enumerate() {
@@ -429,7 +429,10 @@ impl Dsp for Eq {
                     y[c] += eased(live.fade) * (v - y[c]);
                 }
             }
-            // Solo plays only the soloed band's region, faded in and out.
+            // Fade between the normal mix and the isolated band, even at 0% Mix.
+            for c in 0..2 {
+                y[c] = dry[c] + mix * (y[c] - dry[c]);
+            }
             let solo_goal = if solo > 0 { 1.0 } else { 0.0 };
             if self.solo_fade < solo_goal {
                 self.solo_fade = (self.solo_fade + fade_step).min(1.0);
@@ -444,9 +447,8 @@ impl Dsp for Eq {
             } else {
                 self.solo_band = 0;
             }
-            let mix = mix as f64;
-            *l = (dry[0] + mix * (y[0] - dry[0])) as f32;
-            *r = (dry[1] + mix * (y[1] - dry[1])) as f32;
+            *l = y[0] as f32;
+            *r = y[1] as f32;
         }
     }
 }
@@ -591,9 +593,11 @@ mod tests {
     #[test]
     fn solo_plays_only_that_band() {
         // Band 3 is a bell at 400 Hz: Solo keeps 400 Hz and drops 4 kHz.
-        let p = params(&[]);
-        assert!(measured_db(&p, 400.0, 48000.0, 3).abs() < 0.3);
-        assert!(measured_db(&p, 4000.0, 48000.0, 3) < -15.0);
-        assert!(measured_db(&p, 4000.0, 48000.0, 0).abs() < 0.1, "flat without solo");
+        for mix in [100.0, 50.0, 0.0] {
+            let p = params(&[(param::MIX, mix)]);
+            assert!(measured_db(&p, 400.0, 48000.0, 3).abs() < 0.3, "mix {mix}");
+            assert!(measured_db(&p, 4000.0, 48000.0, 3) < -15.0, "mix {mix}");
+            assert!(measured_db(&p, 4000.0, 48000.0, 0).abs() < 0.1, "flat without solo at mix {mix}");
+        }
     }
 }

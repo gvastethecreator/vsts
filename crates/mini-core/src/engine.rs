@@ -26,6 +26,12 @@ pub trait Dsp: Send + 'static {
     fn new(sample_rate: f32) -> Self;
     fn reset(&mut self);
     fn process(&mut self, params: &[f32], left: &mut [f32], right: &mut [f32], ctx: &Ctx);
+
+    /// Optional positive dB per output frame. The engine sizes this buffer once.
+    /// Fill its first `left.len()` entries in `process` without resizing it.
+    fn reduction_buffer(&mut self) -> Option<&mut Vec<f32>> {
+        None
+    }
 }
 
 pub struct Engine<D: Dsp> {
@@ -46,8 +52,13 @@ impl<D: Dsp> Engine<D> {
     pub fn new(shared: &Shared, sample_rate: f32, max_block: usize, latency: u32) -> Self {
         let max_block = max_block.max(1);
         let latency = latency as usize;
+        let mut dsp = D::new(sample_rate);
+        if let Some(buffer) = dsp.reduction_buffer() {
+            buffer.resize(max_block, 0.0);
+            shared.telemetry.reduction.get_or_init(Default::default);
+        }
         Self {
-            dsp: D::new(sample_rate),
+            dsp,
             values: vec![0.0; shared.defs.len()],
             dry: [vec![0.0; max_block], vec![0.0; max_block]],
             dry_lines: [DelayLine::new(latency + 1), DelayLine::new(latency + 1)],
@@ -106,8 +117,13 @@ impl<D: Dsp> Engine<D> {
             }
             if feed {
                 telemetry.sequence.fetch_add(1, Ordering::AcqRel);
+                // Pair with the reader's acquire fence even on a partial ring overwrite.
+                std::sync::atomic::fence(Ordering::Release);
                 telemetry.tempo.set(ctx.tempo);
-                telemetry.latency.store(ctx.latency, Ordering::Relaxed);
+                if telemetry.latency.load(Ordering::Relaxed) != ctx.latency {
+                    telemetry.latency_start.store(telemetry.input[0].written(), Ordering::Relaxed);
+                    telemetry.latency.store(ctx.latency, Ordering::Relaxed);
+                }
                 telemetry.input[0].push(l);
                 telemetry.input[1].push(r);
                 telemetry.raise_peak(0, peak(l).max(peak(r)));
@@ -126,6 +142,11 @@ impl<D: Dsp> Engine<D> {
             if feed {
                 telemetry.output[0].push(l);
                 telemetry.output[1].push(r);
+                if let Some(buffer) = self.dsp.reduction_buffer() {
+                    if let Some(ring) = telemetry.reduction.get() {
+                        ring.push(&buffer[..n]);
+                    }
+                }
                 telemetry.raise_peak(1, peak(l).max(peak(r)));
                 telemetry.sequence.fetch_add(1, Ordering::Release);
             }

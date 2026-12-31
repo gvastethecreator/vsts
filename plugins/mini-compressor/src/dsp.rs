@@ -77,6 +77,7 @@ pub struct Compressor {
     /// Gain reduction per channel in dB (0 or below): the first smoothing stage, and the output.
     stage: [f32; 2],
     reduction: [f32; 2],
+    history: Vec<f32>,
     makeup: Smoother,
     mix: Smoother,
 }
@@ -95,9 +96,14 @@ impl Dsp for Compressor {
             hold: [0; 2],
             stage: [0.0; 2],
             reduction: [0.0; 2],
+            history: Vec::new(),
             makeup: Smoother::new(20.0, rate, 0.0),
             mix: Smoother::new(20.0, rate, 1.0),
         }
+    }
+
+    fn reduction_buffer(&mut self) -> Option<&mut Vec<f32>> {
+        Some(&mut self.history)
     }
 
     fn reset(&mut self) {
@@ -142,6 +148,7 @@ impl Dsp for Compressor {
         let hold = (HOLD_MS * 0.001 * rate) as u32;
         let fall = coef(DETECTOR_FALL_MS, rate);
         let (mut most_reduction, mut most_level, mut most_out) = (0.0f32, 0.0f32, 0.0f32);
+        let mut history = self.history.iter_mut();
 
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let (makeup, mix) = (self.makeup.next(), self.mix.next());
@@ -194,7 +201,11 @@ impl Dsp for Compressor {
                 let wet = audio * db_to_gain(self.reduction[c] + makeup);
                 out[c] = audio + mix * (wet - audio);
             }
-            most_reduction = most_reduction.min(self.reduction[0].min(self.reduction[1]));
+            let reduction = self.reduction[0].min(self.reduction[1]);
+            if let Some(db) = history.next() {
+                *db = (-reduction).max(0.0);
+            }
+            most_reduction = most_reduction.min(reduction);
             most_level = most_level.max(level[0].max(level[1]));
             most_out = most_out.max(out[0].abs().max(out[1].abs()));
             *l = out[0];

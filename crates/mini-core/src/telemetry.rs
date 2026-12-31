@@ -2,6 +2,7 @@
 //! Scopes may read the latest channel independently. Cue capture discards torn batches.
 
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// About 680 ms at 48 kHz. The editor can drain a burst after a stalled repaint.
 pub const RING: usize = 32768;
@@ -58,14 +59,17 @@ impl AtomicF32 {
 
 #[derive(Default)]
 pub struct Telemetry {
-    // A single writer brackets each complete set of input/output samples.
+    // A single writer brackets the audio, reduction and alignment metadata.
     pub(crate) sequence: AtomicUsize,
     pub tempo: AtomicF32,
     pub latency: AtomicU32,
+    pub(crate) latency_start: AtomicUsize,
     /// Input before the effect, left and right.
     pub input: [Ring; 2],
     /// Output after the effect (and bypass), left and right.
     pub output: [Ring; 2],
+    /// Only processors that report gain reduction allocate this ring.
+    pub(crate) reduction: OnceLock<Ring>,
     /// Peak input and output since the editor last read them.
     pub peaks: [AtomicF32; 2],
     /// Plugin-defined live values (gain reduction, LFO phase, ...).
@@ -76,23 +80,40 @@ impl Telemetry {
     /// Copy new complete stereo frames on the editor thread. Never retry or
     /// stall the writer. On overrun, start a new take at the oldest valid frame.
     pub fn read(&self, cursor: &mut usize, dst: &mut Vec<[f32; 4]>) -> bool {
+        self.read_history(cursor, dst, None).0
+    }
+
+    /// Returns (discontinuity, latency in samples). When collecting reduction,
+    /// keep only the latest run of frames with the same delay as the output.
+    pub fn read_history(&self, cursor: &mut usize, dst: &mut Vec<[f32; 4]>, mut reduction: Option<&mut Vec<f32>>) -> (bool, u32) {
         dst.clear();
+        if let Some(db) = reduction.as_mut() { db.clear(); }
         let version = self.sequence.load(Ordering::Acquire);
-        if version & 1 != 0 { return false; }
+        if version & 1 != 0 { return (false, 0); }
         let end = self.input[0].written();
         let count = end.wrapping_sub(*cursor);
+        let latency = self.latency.load(Ordering::Relaxed);
+        let mut n = count.min(RING);
+        if reduction.is_some() {
+            n = n.min(end.wrapping_sub(self.latency_start.load(Ordering::Relaxed)));
+        }
+        let mut trace = reduction.as_deref_mut().zip(self.reduction.get());
         let rings = [&self.input[0], &self.input[1], &self.output[0], &self.output[1]];
-        for i in (1..=count.min(RING)).rev() {
+        for i in (1..=n).rev() {
             let pos = end.wrapping_sub(i) % RING;
             dst.push(rings.map(|r| f32::from_bits(r.data[pos].load(Ordering::Relaxed))));
+            if let Some((db, ring)) = &mut trace {
+                db.push(f32::from_bits(ring.data[pos].load(Ordering::Relaxed)));
+            }
         }
         std::sync::atomic::fence(Ordering::Acquire);
         if self.sequence.load(Ordering::Relaxed) != version {
             dst.clear();
-            return false;
+            if let Some(db) = reduction { db.clear(); }
+            return (false, 0);
         }
         *cursor = end;
-        count > RING
+        (count > n, latency)
     }
 
     /// Raises a peak meter; the editor reads and clears it with [`Telemetry::take_peak`].

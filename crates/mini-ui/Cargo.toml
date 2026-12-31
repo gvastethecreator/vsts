@@ -10,8 +10,8 @@ mini-core = { path = "../mini-core" }
 # Editor window: egui on an OpenGL child window. baseview is MIT OR Apache-2.0, egui-baseview is MIT OR Apache-2.0.
 baseview = "0.4"
 # Match the backend's egui version. It no longer re-exports egui.
-egui = { version = "0.37", features = ["default_fonts"] }
-egui-baseview = { version = "0.9", default-features = false, features = ["opengl", "keyboard_focus_workaround", "log"] }
+egui = { version = "0.38", features = ["default_fonts"] }
+egui-baseview = { version = "0.10", default-features = false, features = ["opengl", "keyboard_focus_workaround", "log"] }
 raw-window-handle = "0.6"
 png = "0.18"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Media_Audio"] }

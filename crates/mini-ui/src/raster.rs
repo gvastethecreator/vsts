@@ -26,7 +26,7 @@ pub fn render(size: (u32, u32), scale: f32, frames: usize, dt: f64, frame: &mut 
         for (id, deltas) in out.textures_delta.set.drain() {
             for delta in deltas {
                 let (dsize, pixels): ([usize; 2], Vec<Color32>) = match &delta.image {
-                    ImageData::Color(image) => (image.size, image.pixels.clone()),
+                    ImageData::Color(image) => (image.resolution(), image.pixels().to_vec()),
                 };
                 match delta.pos {
                     None => {

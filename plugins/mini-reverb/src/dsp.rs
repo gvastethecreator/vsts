@@ -17,8 +17,9 @@ pub const MEAN_LINE_MS: f32 = (43.7 + 51.1 + 59.3 + 67.9 + 76.3 + 85.1 + 93.7 + 
 const WET_LEVEL: f32 = 2.427;
 const LFO_SPREAD: [f32; LINES] = [0.32, 0.55, 0.66, 0.89, 1.06, 1.24, 1.53, 1.75];
 const DIFFUSER_MS: [[f32; 4]; 2] = [[4.77, 3.59, 12.73, 9.31], [4.91, 3.37, 12.21, 9.83]];
-/// Longest pre-delay: 250 ms, or a synced quarter note down to 30 BPM.
-const MAX_PREDELAY_MS: f32 = 2000.0;
+/// A quarter note at the slow end of the player's beat grid.
+pub(super) const MIN_SYNC_BPM: f32 = 20.0;
+const MAX_PREDELAY_MS: f32 = 60_000.0 / MIN_SYNC_BPM;
 /// Peak delay modulation at 100 % depth, in milliseconds.
 const MOD_MS: f32 = 0.5;
 /// Control-rate period for the per-line gains and filter coefficients.
@@ -43,7 +44,7 @@ pub fn nyquist_ratio(damping_percent: f32) -> f32 {
 
 /// Pre-delay in milliseconds, from the knob or from the synced note.
 pub fn predelay_ms(p: &[f32], tempo: f32) -> f32 {
-    let ms = if p[param::PREDELAY_SYNC] >= 0.5 { choice_beats(&PARAMS[param::PREDELAY_NOTE], p[param::PREDELAY_NOTE]) * 60000.0 / tempo } else { p[param::PREDELAY] };
+    let ms = if p[param::PREDELAY_SYNC] >= 0.5 { choice_beats(&PARAMS[param::PREDELAY_NOTE], p[param::PREDELAY_NOTE]) * 60000.0 / tempo.max(MIN_SYNC_BPM) } else { p[param::PREDELAY] };
     ms.clamp(0.0, MAX_PREDELAY_MS)
 }
 
@@ -151,7 +152,7 @@ impl Dsp for Reverb {
             p[param::MIX] / 100.0,
             p[param::DECAY],
             size_scale(p[param::SIZE]),
-            predelay_ms(p, ctx.tempo) * 0.001 * rate,
+            predelay_ms(p, ctx.tempo) / 1000.0 * rate,
             p[param::WIDTH] / 100.0,
             p[param::MOD_DEPTH] / 100.0,
             if freeze { 0.0 } else { 1.0 },
@@ -287,9 +288,13 @@ mod tests {
 
     /// Stereo impulse response, `seconds` long.
     fn impulse_response(p: &[f32], rate: f32, seconds: f32) -> (Vec<f32>, Vec<f32>) {
+        impulse_at(p, rate, seconds, 120.0)
+    }
+
+    fn impulse_at(p: &[f32], rate: f32, seconds: f32, tempo: f32) -> (Vec<f32>, Vec<f32>) {
         let mut dsp = Reverb::new(rate);
         let telemetry = Telemetry::default();
-        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: 0 };
+        let ctx = Ctx { tempo, telemetry: &telemetry, audition: 0, latency: 0 };
         let n = (seconds * rate) as usize;
         let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
         l[0] = 1.0;
@@ -395,17 +400,32 @@ mod tests {
     #[test]
     fn pre_delay_shifts_the_whole_response_and_follows_tempo_when_synced() {
         let rate = 48000.0;
+        let onset = |ir: &[f32]| ir.iter().position(|s| s.abs() > 1e-6).unwrap();
         let first = |set: &[(usize, f32)]| {
             let mut s = vec![(param::MIX, 100.0)];
             s.extend_from_slice(set);
             let (ir, _) = impulse_response(&params(&s), rate, 0.6);
-            ir.iter().position(|s| s.abs() > 1e-6).unwrap() as i64
+            onset(&ir) as i64
         };
         let zero = first(&[(param::PREDELAY, 0.0)]);
         assert!((first(&[(param::PREDELAY, 50.0)]) - zero - 2400).abs() <= 2);
         // 1/16 at 120 BPM is 125 ms.
         let sixteenth = PARAMS[param::PREDELAY_NOTE].to_plain(PARAMS[param::PREDELAY_NOTE].parse("1/16").unwrap());
         assert!((first(&[(param::PREDELAY_SYNC, 1.0), (param::PREDELAY_NOTE, sixteenth)]) - zero - 6000).abs() <= 2);
+
+        // Disable modulation so the network's own onset stays fixed across the long gap.
+        let quarter = PARAMS[param::PREDELAY_NOTE].to_plain(PARAMS[param::PREDELAY_NOTE].parse("1/4").unwrap());
+        let mut p = params(&[(param::MIX, 100.0), (param::MOD_DEPTH, 0.0), (param::PREDELAY, 0.0), (param::DECAY, 0.7)]);
+        let start = onset(&impulse_response(&p, rate, 0.2).0);
+        let zero_tail = MiniReverb::tail(&p, rate);
+        p[param::PREDELAY_SYNC] = 1.0;
+        p[param::PREDELAY_NOTE] = quarter;
+        let tail = MiniReverb::tail(&p, rate);
+        assert!((tail - zero_tail).abs_diff(144_000) <= 1);
+        for (tempo, shift) in [(48.0, 60_000), (20.0, 144_000)] {
+            let (ir, _) = impulse_at(&p, rate, shift as f32 / rate + 0.2, tempo);
+            assert!(onset(&ir).abs_diff(start + shift) <= 1, "{tempo} BPM");
+        }
     }
 
     #[test]

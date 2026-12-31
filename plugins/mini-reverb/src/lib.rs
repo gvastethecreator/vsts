@@ -79,8 +79,9 @@ impl Plugin for MiniReverb {
         if p[param::FREEZE] >= 0.5 {
             return u32::MAX;
         }
-        // -90 dB is 1.5 decay times; add the longest pre-delay (synced at 60 BPM) and the diffusers.
-        ((dsp::predelay_ms(p, 60.0) * 0.001 + p[param::DECAY] * 1.5 + 0.1) * rate) as u32
+        // Tail queries have no tempo. Allow the longest selected pre-delay, -90 dB and diffusion.
+        let pre = dsp::predelay_ms(p, dsp::MIN_SYNC_BPM) / 1000.0;
+        ((pre + p[param::DECAY] * 1.5 + 0.1) * rate).ceil() as u32
     }
 
     fn editor(view: &mut Huella, kit: &Kit, ui: &mut egui::Ui) {

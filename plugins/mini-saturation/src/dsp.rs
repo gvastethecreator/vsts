@@ -370,6 +370,12 @@ impl Dsp for Saturation {
         let auto = p[param::AUTO_GAIN] >= 0.5;
         let key = (shape as usize, p[param::DRIVE], p[param::BIAS], auto);
         if key != self.gain_key {
+            // Both ends of the ADAA difference must use the same curve.
+            if !self.fresh && key.0 != self.gain_key.0 {
+                for ch in &mut self.channels {
+                    ch.last_integral = shape.integral(ch.last);
+                }
+            }
             self.gain_key = key;
             self.gain_target = if auto { auto_gain(shape, p[param::DRIVE], p[param::BIAS]) } else { 1.0 };
         }
@@ -403,6 +409,10 @@ impl Dsp for Saturation {
                     for ch in &mut self.channels {
                         ch.stages.iter_mut().for_each(Stage::clear);
                         ch.pad.clear();
+                        // The empty chain feeds silence plus bias at the new rate.
+                        ch.last = bias;
+                        ch.last_integral = shape.integral(bias);
+                        ch.fix = [0.0; 2];
                     }
                 }
             } else {
@@ -591,6 +601,23 @@ mod tests {
             assert!((centroid - latency_samples() as f32).abs() <= 0.55, "mode {os}: centroid {centroid}");
         }
         assert_eq!(MiniSaturation::latency(&[], 48000.0), latency_samples());
+
+        // Enabling oversampling on biased silence must not inject an impulse.
+        let mut dsp = Saturation::new(RATE);
+        let telemetry = Telemetry::default();
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: latency_samples() };
+        let mut p = params(&[(param::SHAPE, 3.0), (param::BIAS, 50.0), (param::OVERSAMPLING, 0.0), (param::AUTO_GAIN, 0.0)]);
+        let (mut l, mut r) = ([0.0; 512], [0.0; 512]);
+        dsp.process(&p, &mut l, &mut r, &ctx);
+        p[param::OVERSAMPLING] = 2.0;
+        dsp.process(&p, &mut l, &mut r, &ctx);
+        assert!(l.iter().chain(&r).all(|&v| v == 0.0));
+
+        // A small bias step makes successive inputs nearly equal as Hard Clip changes to Fold.
+        p[param::BIAS] = 60.0;
+        p[param::SHAPE] = 4.0;
+        dsp.process(&p, &mut l, &mut r, &ctx);
+        assert!(l.iter().chain(&r).all(|v| v.abs() < 1e-3));
     }
 
     #[test]

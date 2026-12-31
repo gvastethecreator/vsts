@@ -1,9 +1,10 @@
-//! Modulated, cubic-interpolated delay lines: 1 to 4 voices with their LFOs spread evenly in
-//! phase, the R channel offset by Stereo Phase, feedback taken from voice 1, and a soft high cut
+//! Modulated, cubic-interpolated delay lines: 1 to 4 voices with the R channel offset by
+//! Stereo Phase, feedback taken from voice 1, and a soft high cut
 //! on the wet signal and in the loop (bucket-brigade-like warmth).
 //!
-//! Each voice sweeps between Delay (LFO at +1) and Delay · (1 - 0.95 · Depth) (LFO at -1). Small
-//! Delay plus feedback is a flanger; one voice at 100 % wet is a vibrato.
+//! Each voice sweeps between Delay (LFO at +1) and Delay · (1 - 0.95 · Depth) (LFO at -1).
+//! Chorus spreads the voices evenly in phase. Flanger shortens delays above 3 ms. Vibrato
+//! locks the voices to one LFO per side. Mix, feedback and voice count stay independent.
 
 use std::f32::consts::{PI, TAU};
 
@@ -22,7 +23,7 @@ pub const FEEDBACK_MAX: f32 = 0.95;
 /// Per-voice offsets of the center delay at 100 % Spread (a fixed, uneven detune).
 pub const VOICE_OFFSET: [f32; MAX_VOICES] = [0.0, 0.18, -0.13, 0.31];
 /// Pan positions per voice count at 100 % Spread (-1 left, 1 right).
-const PANS: [[f32; MAX_VOICES]; MAX_VOICES] = [[0.0; 4], [-1.0, 1.0, 0.0, 0.0], [-1.0, 1.0, 0.0, 0.0], [-1.0, 1.0, -0.4, 0.4]];
+pub(super) const PANS: [[f32; MAX_VOICES]; MAX_VOICES] = [[0.0; 4], [-1.0, 1.0, 0.0, 0.0], [-1.0, 1.0, 0.0, 0.0], [-1.0, 1.0, -0.4, 0.4]];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -34,6 +35,14 @@ pub enum Mode {
 impl Mode {
     pub fn from_plain(v: f32) -> Self {
         [Mode::Chorus, Mode::Flanger, Mode::Vibrato][(v as usize).min(2)]
+    }
+
+    /// Keep short comb timings exact. Above 3 ms, compress 10:1 so Delay still automates.
+    pub(super) fn delay_ms(self, ms: f32) -> f32 {
+        match self {
+            Mode::Flanger if ms > 3.0 => 3.0 + (ms - 3.0) * 0.1,
+            _ => ms,
+        }
     }
 }
 
@@ -99,19 +108,27 @@ pub struct Chorus {
     feedback: Smoother,
     mix: Smoother,
     stereo: Smoother,
+    vibrato: Smoother,
+}
+
+/// Periodic shapes at a phase in cycles. Random starts at zero until its first wrap.
+pub(super) fn initial_lfo(shape: usize, phase: f32) -> f32 {
+    let ph = phase - phase.floor();
+    match shape {
+        0 => (TAU * ph).sin(),
+        1 => 1.0 - 4.0 * (ph - 0.5).abs(),
+        _ => 0.0,
+    }
 }
 
 impl Chorus {
     fn lfo(&self, shape: usize, phase: f32, slot: usize) -> f32 {
-        let ph = phase - phase.floor();
-        match shape {
-            0 => (TAU * ph).sin(),
-            1 => 1.0 - 4.0 * (ph - 0.5).abs(),
-            _ => {
-                let r = self.random[slot];
-                r.from + (r.to - r.from) * (0.5 - 0.5 * (PI * ph).cos())
-            }
+        if shape < 2 {
+            return initial_lfo(shape, phase);
         }
+        let ph = phase - phase.floor();
+        let r = self.random[slot];
+        r.from + (r.to - r.from) * (0.5 - 0.5 * (PI * ph).cos())
     }
 }
 
@@ -134,6 +151,7 @@ impl Dsp for Chorus {
             feedback: Smoother::new(30.0, rate, 0.0),
             mix: Smoother::new(20.0, rate, 0.5),
             stereo: Smoother::new(30.0, rate, 0.25),
+            vibrato: Smoother::new(30.0, rate, 0.0),
         }
     }
 
@@ -151,9 +169,17 @@ impl Dsp for Chorus {
 
     fn process(&mut self, p: &[f32], left: &mut [f32], right: &mut [f32], ctx: &Ctx) {
         let rate = self.rate;
-        let targets = [p[param::DELAY], p[param::DEPTH] / 100.0, p[param::SPREAD] / 100.0, p[param::FEEDBACK] / 100.0 * FEEDBACK_MAX, p[param::MIX] / 100.0, p[param::STEREO_PHASE] / 360.0];
+        let mode = Mode::from_plain(p[param::MODE]);
         let fresh = self.fresh;
-        for (s, t) in [&mut self.delay, &mut self.depth, &mut self.spread, &mut self.feedback, &mut self.mix, &mut self.stereo].into_iter().zip(targets) {
+        for (s, t) in [
+            (&mut self.delay, mode.delay_ms(p[param::DELAY])),
+            (&mut self.depth, p[param::DEPTH] / 100.0),
+            (&mut self.spread, p[param::SPREAD] / 100.0),
+            (&mut self.feedback, p[param::FEEDBACK] / 100.0 * FEEDBACK_MAX),
+            (&mut self.mix, p[param::MIX] / 100.0),
+            (&mut self.stereo, p[param::STEREO_PHASE] / 360.0),
+            (&mut self.vibrato, if mode == Mode::Vibrato { 1.0 } else { 0.0 }),
+        ] {
             if fresh { s.reset(t) } else { s.set(t) }
         }
         self.fresh = false;
@@ -169,6 +195,7 @@ impl Dsp for Chorus {
 
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let (delay, depth, spread, feedback, mix, stereo) = (self.delay.next(), self.depth.next(), self.spread.next(), self.feedback.next(), self.mix.next(), self.stereo.next());
+            let vibrato = self.vibrato.next();
             let before = self.phase;
             self.phase += step;
             if self.phase >= 1.0 {
@@ -188,9 +215,10 @@ impl Dsp for Chorus {
             }
             let dry = [*l, *r];
             // Feedback from voice 1, read before the write so the loop is exactly its delay.
+            let mut lead = [0.0; 2];
             for c in 0..2 {
-                let lfo = self.lfo(shape, self.phase + c as f32 * stereo, c);
-                let ms = voice_delay(delay, depth, spread, 0, lfo);
+                lead[c] = self.lfo(shape, self.phase + c as f32 * stereo, c);
+                let ms = voice_delay(delay, depth, spread, 0, lead[c]);
                 self.feedback_state[c] = self.loop_cut[c].lowpass(self.lines[c].read(ms * samples_per_ms - 1.0));
                 self.lines[c].push(dry[c] + feedback * self.feedback_state[c]);
             }
@@ -200,7 +228,13 @@ impl Dsp for Chorus {
                 let pan = PANS[n - 1][v] * spread;
                 let gains = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
                 for c in 0..2 {
-                    let lfo = self.lfo(shape, self.phase + v as f32 / n as f32 + c as f32 * stereo, v * 2 + c);
+                    // Glide into a shared sweep without resetting the LFOs, including Random.
+                    let lfo = if v == 0 || vibrato == 1.0 {
+                        lead[c]
+                    } else {
+                        let own = self.lfo(shape, self.phase + v as f32 / n as f32 + c as f32 * stereo, v * 2 + c);
+                        own + vibrato * (lead[c] - own)
+                    };
                     let ms = voice_delay(delay, depth, spread, v, lfo);
                     let tap = self.lines[c].read(ms * samples_per_ms);
                     last[c][v] = ms;
@@ -279,6 +313,21 @@ mod tests {
 
     #[test]
     fn the_flanger_comb_is_the_drawn_comb() {
+        // Change only Mode. With the default stereo phase, the second right tap starts at
+        // minimum delay in Chorus and follows the first tap's longer sweep in Vibrato.
+        let first_echo = |mode| {
+            let p = params(&[(param::MODE, mode)]);
+            let mut l = [0.0; 512];
+            l[0] = 1.0;
+            let mut r = l;
+            run(&p, &mut l, &mut r, &Telemetry::default(), |_, _| {});
+            let first = |x: &[f32]| 1 + x[1..].iter().position(|v| v.abs() > 0.01).unwrap();
+            (first(&l), first(&r))
+        };
+        let (left, right) = first_echo(0.0);
+        assert!(first_echo(1.0).0 < left, "Flanger should shorten long delays");
+        assert!(first_echo(2.0).1 > right, "Vibrato should lock the sweeps");
+
         // A still flanger (no depth): peaks at k / delay, notches halfway, as comb_db draws them.
         for feedback in [70.0, -70.0, 0.0] {
             let p = params(&[(param::MODE, 1.0), (param::VOICES, 0.0), (param::DELAY, 1.0), (param::DEPTH, 0.0), (param::FEEDBACK, feedback), (param::MIX, 50.0), (param::HIGH_CUT, 20000.0)]);

@@ -7,14 +7,16 @@ use mini_plug::mini_core::{choice_beats, Ctx, Dsp};
 
 use crate::{param, PARAMS};
 
-/// Longest delay: 1 bar at 60 BPM.
-pub const MAX_MS: f32 = 4000.0;
+/// Cover the slow end of the player's beat grid, including a full four-beat bar.
+pub(super) const MIN_SYNC_BPM: f32 = 20.0;
+const MAX_MS: f32 = 4.0 * 60_000.0 / MIN_SYNC_BPM;
 /// Peak wow at 100 % Modulation, in milliseconds (about 0.35 % pitch at 0.55 Hz).
 const WOW_MS: f32 = 1.0;
 const WOW_HZ: f32 = 0.55;
 /// Flutter rides on top of the wow, smaller and faster (about 0.2 % pitch).
 const FLUTTER_MS: f32 = 0.05;
 const FLUTTER_HZ: f32 = 6.5;
+pub(super) const MAX_WOBBLE_MS: f32 = WOW_MS + FLUTTER_MS;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -36,7 +38,7 @@ impl Mode {
 /// Delay times (L, R) in milliseconds from the knobs or the synced notes; Link copies L to R.
 pub fn times_ms(p: &[f32], tempo: f32) -> (f32, f32) {
     let synced = p[param::SYNC] >= 0.5;
-    let time = |t: usize, n: usize| if synced { choice_beats(&PARAMS[n], p[n]) * 60000.0 / tempo } else { p[t] };
+    let time = |t: usize, n: usize| if synced { choice_beats(&PARAMS[n], p[n]) * 60000.0 / tempo.max(MIN_SYNC_BPM) } else { p[t] };
     let l = time(param::TIME_L, param::NOTE_L);
     let r = if p[param::LINK] >= 0.5 { l } else { time(param::TIME_R, param::NOTE_R) };
     (l.clamp(1.0, MAX_MS), r.clamp(1.0, MAX_MS))
@@ -76,7 +78,7 @@ pub struct Delay {
 
 impl Dsp for Delay {
     fn new(rate: f32) -> Self {
-        let max = ((MAX_MS + WOW_MS + FLUTTER_MS) * 0.001 * rate) as usize + 8;
+        let max = ((MAX_MS + MAX_WOBBLE_MS) * 0.001 * rate) as usize + 8;
         Self {
             rate,
             fresh: true,
@@ -114,7 +116,7 @@ impl Dsp for Delay {
     fn process(&mut self, p: &[f32], left: &mut [f32], right: &mut [f32], ctx: &Ctx) {
         let rate = self.rate;
         let (tl, tr) = times_ms(p, ctx.tempo);
-        let targets = [tl * 0.001 * rate, tr * 0.001 * rate, p[param::FEEDBACK] / 100.0, p[param::MIX] / 100.0, p[param::WIDTH] / 100.0, p[param::DRIVE] / 100.0, p[param::MODULATION] / 100.0, p[param::DUCKING] / 100.0];
+        let targets = [tl / 1000.0 * rate, tr / 1000.0 * rate, p[param::FEEDBACK] / 100.0, p[param::MIX] / 100.0, p[param::WIDTH] / 100.0, p[param::DRIVE] / 100.0, p[param::MODULATION] / 100.0, p[param::DUCKING] / 100.0];
         let [t0, t1] = &mut self.time;
         let smoothers = [t0, t1, &mut self.feedback, &mut self.mix, &mut self.width, &mut self.drive, &mut self.modulation, &mut self.duck];
         for (s, t) in smoothers.into_iter().zip(targets) {
@@ -267,6 +269,33 @@ mod tests {
         assert_eq!(times_ms(&p, 100.0), (450.0, 600.0));
         let linked = params(&[(param::SYNC, 1.0), (param::NOTE_L, note("1/8D")), (param::NOTE_R, note("1/4")), (param::LINK, 1.0)]);
         assert_eq!(times_ms(&linked, 120.0), (375.0, 375.0));
+
+        // Check the actual read heads, including the longer, unlinked right channel.
+        let mut p = params(&clean(250.0, 0.0, Mode::Normal));
+        p[param::SYNC] = 1.0;
+        p[param::LINK] = 0.0;
+        p[param::NOTE_L] = note("1/4");
+        p[param::NOTE_R] = note("1 bar");
+        let tail = MiniDelay::tail(&p, 48000.0) as usize;
+        for (tempo, bar) in [(48.0, 240_000), (20.0, 576_000)] {
+            let mut l = vec![0.0; bar + 64];
+            l[0] = 0.1;
+            let mut r = l.clone();
+            run(&p, &mut l, &mut r, tempo);
+            for (channel, at) in [(&l, bar / 4), (&r, bar)] {
+                let first = channel.iter().position(|s| s.abs() > 1e-3).unwrap();
+                assert!(first.abs_diff(at) <= 1, "{tempo} BPM: first echo at {first}, expected {at}");
+                assert!(first < tail);
+            }
+        }
+        p[param::FEEDBACK] = 80.0;
+        // The 47th echo is still above -90 dB. A two-minute cap cuts it off.
+        assert!(MiniDelay::tail(&p, 48000.0) >= 47 * 576_000);
+        p[param::LINK] = 1.0;
+        assert!(MiniDelay::tail(&p, 48000.0) < 48 * 144_000);
+        // The default delay and reverb fit the player's 30 s rack budget.
+        let default_seconds = MiniDelay::tail(&params(&[]), 48000.0) as f32 / 48000.0;
+        assert!(default_seconds + 3.412 <= 30.0);
     }
 
     /// Energy above 6 kHz relative to the whole echo, from a direct DFT of a short window.

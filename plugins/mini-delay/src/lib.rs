@@ -81,10 +81,16 @@ impl Plugin for MiniDelay {
         if fb >= 0.995 {
             return u32::MAX;
         }
-        // Repeats until -90 dB, at the longest time (synced notes at 60 BPM).
-        let repeats = if fb > 1e-3 { -4.5 / fb.log10() } else { 0.0 };
-        let (l, r) = dsp::times_ms(p, 60.0);
-        (((repeats + 1.0) * l.max(r) * 0.001).min(120.0) * rate) as u32
+        // The host can ask before transport starts. Bound the selected notes at the slowest tempo.
+        let (l, r) = dsp::times_ms(p, dsp::MIN_SYNC_BPM);
+        let wobble = dsp::MAX_WOBBLE_MS * p[param::MODULATION] / 100.0;
+        // Two high-pass and two low-pass poles. Their peak gain is at the geometric
+        // mean of the prewarped cutoffs, so even the strongest repeat loses some level.
+        let warp = |i: usize| (std::f32::consts::PI * (p[i] / rate).min(0.49)).tan();
+        let gain = fb / (1.0 + warp(param::LOW_CUT) / warp(param::HIGH_CUT)).powi(2);
+        let repeats = if gain > 0.0 { (-4.5 / gain.log10()).floor() } else { 0.0 };
+        // Include the first echo and allow the 20 Hz high-pass pair to settle after the last.
+        (((repeats + 1.0) * (l.max(r) + wobble) * 0.001 + 0.11) * rate).ceil() as u32
     }
 
     fn editor(view: &mut Huella, kit: &Kit, ui: &mut egui::Ui) {

@@ -1,6 +1,6 @@
 //! A development window for a plugin's editor, fed by a test signal on a fake audio thread.
 //!
-//! `cargo run -p <plugin> --example preview -- [--light] [--shot <file.png>] [key=value ...]`
+//! `cargo run -p mini-<effect> --example preview-<effect> -- [--light] [--shot <file.png>] [key=value ...]`
 //! `--shot` renders the editor headless to a PNG after the views fill up, then exits. `key=value` sets
 //! plain parameter values, as in the saved state.
 

@@ -57,6 +57,9 @@ pub trait Plugin: 'static {
         0
     }
 
+    /// Parameter whose host automation can change latency while the engine is active.
+    const LATENCY_PARAM: Option<usize> = None;
+
     /// Samples of latency for the current plain values. The engine keeps the value it was
     /// activated with; when the parameters ask for another one, the wrappers ask the host for a
     /// restart (CLAP request_restart, VST3 restartComponent with kLatencyChanged).

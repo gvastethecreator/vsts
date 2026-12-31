@@ -70,6 +70,8 @@ impl Plugin for MiniCompressor {
     type Dsp = Compressor;
     type View = Huella;
 
+    const LATENCY_PARAM: Option<usize> = Some(param::LOOKAHEAD);
+
     fn latency(params: &[f32], rate: f32) -> u32 {
         dsp::lookahead_samples(params, rate) as u32
     }

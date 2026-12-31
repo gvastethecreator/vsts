@@ -961,6 +961,7 @@ dependencies = [
  "png",
  "rtrb",
  "vst3",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

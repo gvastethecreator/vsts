@@ -8,7 +8,7 @@
 use std::ffi::{c_void, CStr};
 use std::marker::PhantomData;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mini_core::{Engine, Shared};
@@ -18,6 +18,8 @@ use vst3::{Class, ComPtr, ComRef, ComWrapper};
 
 use crate::events::{self, Change};
 use crate::{current_latency, current_tail, editor_frame, Plugin, VENDOR, VERSION};
+
+mod latency;
 
 fn tuid(bytes: [u8; 16]) -> TUID {
     bytes.map(|b| b as std::ffi::c_char)
@@ -160,31 +162,44 @@ struct Main {
     max_block: usize,
     channels: usize,
     handler: Option<ComPtr<IComponentHandler>>,
-    /// The latency the engine was activated with, and whether a restart is already asked.
-    latency: u32,
+    /// Only a new activation can change the delay of a running engine.
+    latency: Option<u32>,
     restart_asked: bool,
+    pending: Arc<AtomicU64>,
+    timer: Option<latency::Timer>,
 }
 
 unsafe impl Send for Main {}
 
-/// Main or UI thread: asks the host to restart when the parameters want another latency.
+/// A controller edit or a restored state supersedes any older process notification.
 fn check_latency<P: Plugin>(shared: &Shared, main: &Mutex<Main>) {
-    let mut m = lock(main);
+    let m = lock(main);
+    m.pending.swap(0, Ordering::AcqRel);
     let now = current_latency::<P>(shared, m.sample_rate);
-    if now == m.latency || m.restart_asked {
+    drop(m);
+    request_latency(main, now);
+}
+
+/// Host UI thread only. The host can re-enter setActive during restartComponent.
+fn request_latency(main: &Mutex<Main>, now: u32) {
+    let mut m = lock(main);
+    let Some(active) = m.latency else { return };
+    if now == active || m.restart_asked {
         return;
     }
+    let Some(handler) = m.handler.clone() else { return };
     m.restart_asked = true;
-    let handler = m.handler.clone();
     drop(m);
-    if let Some(h) = handler {
-        unsafe { h.restartComponent(RestartFlags_::kLatencyChanged as int32) };
+    if unsafe { handler.restartComponent(RestartFlags_::kLatencyChanged as int32) } != kResultOk {
+        lock(main).restart_asked = false;
     }
 }
 
 pub struct Component<P: Plugin> {
     shared: Arc<Shared>,
     main: Arc<Mutex<Main>>,
+    /// Last completed block's requested delay plus one. Zero means no request.
+    pending: Arc<AtomicU64>,
     /// Locked by the audio thread in `process`; the host never calls `setActive` while
     /// processing, so it is never contended there.
     engine: Mutex<Option<Engine<P::Dsp>>>,
@@ -192,9 +207,20 @@ pub struct Component<P: Plugin> {
 
 impl<P: Plugin> Component<P> {
     fn new() -> Self {
+        let pending = Arc::new(AtomicU64::new(0));
         Self {
             shared: Arc::new(Shared::new(P::PARAMS)),
-            main: Arc::new(Mutex::new(Main { sample_rate: 48000.0, max_block: 1024, channels: 2, handler: None, latency: 0, restart_asked: false })),
+            main: Arc::new(Mutex::new(Main {
+                sample_rate: 48000.0,
+                max_block: 1024,
+                channels: 2,
+                handler: None,
+                latency: None,
+                restart_asked: false,
+                pending: pending.clone(),
+                timer: None,
+            })),
+            pending,
             engine: Mutex::new(None),
         }
     }
@@ -214,7 +240,7 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
     }
 
     unsafe fn terminate(&self) -> tresult {
-        kResultOk
+        self.setComponentHandler(ptr::null_mut())
     }
 }
 
@@ -256,9 +282,10 @@ impl<P: Plugin> IComponentTrait for Component<P> {
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
         let mut main = lock(&self.main);
-        main.latency = current_latency::<P>(&self.shared, main.sample_rate);
+        self.pending.store(0, Ordering::Release);
+        main.latency = (state != 0).then(|| current_latency::<P>(&self.shared, main.sample_rate));
         main.restart_asked = false;
-        *lock(&self.engine) = (state != 0).then(|| Engine::new(&self.shared, main.sample_rate, main.max_block, main.latency));
+        *lock(&self.engine) = main.latency.map(|delay| Engine::new(&self.shared, main.sample_rate, main.max_block, delay));
         kResultOk
     }
 
@@ -317,7 +344,8 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
     }
 
     unsafe fn getLatencySamples(&self) -> uint32 {
-        current_latency::<P>(&self.shared, lock(&self.main).sample_rate)
+        let main = lock(&self.main);
+        main.latency.unwrap_or_else(|| current_latency::<P>(&self.shared, main.sample_rate))
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -342,6 +370,15 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
         let data = &*data;
+        // Publish only the final setting. Never lock Main, call the host, or post
+        // window messages here, including during a parameter-only flush.
+        let before = P::LATENCY_PARAM.map(|i| self.shared.params.get(i));
+        let publish_latency = || {
+            if before != P::LATENCY_PARAM.map(|i| self.shared.params.get(i)) {
+                let delay = current_latency::<P>(&self.shared, self.shared.sample_rate());
+                self.pending.store(u64::from(delay) + 1, Ordering::Release);
+            }
+        };
         // VST3 provides one queue per changed parameter, each in sample order.
         const { assert!(P::PARAMS.len() <= crate::MAX_PARAMS) }
         let list = ComRef::from_raw(data.inputParameterChanges);
@@ -360,6 +397,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
         if frames == 0 || data.numInputs < 1 || data.numOutputs < 1 || data.inputs.is_null() || data.outputs.is_null() {
             // Parameter flush without audio: apply the final values.
             queues.flatten().for_each(|change| change.apply(&self.shared));
+            publish_latency();
             return kResultOk;
         }
         let Ok(mut engine) = self.engine.try_lock() else { return kResultOk };
@@ -398,6 +436,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
         });
         let [left, right] = slices;
         events::render(events::merge(curves), &self.shared, engine, left, (channels == 2).then_some(right), tempo);
+        publish_latency();
         kResultOk
     }
 
@@ -488,7 +527,24 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
     }
 
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
-        lock(&self.main).handler = ComRef::from_raw(handler).map(|h| h.to_com_ptr());
+        let handler = ComRef::from_raw(handler).map(|h| h.to_com_ptr());
+        let connected = handler.is_some();
+        let timer = if connected && P::LATENCY_PARAM.is_some() {
+            let Some(timer) = latency::Timer::new(&self.main, self.pending.clone()) else { return kInternalError };
+            Some(timer)
+        } else {
+            None
+        };
+        let mut main = lock(&self.main);
+        let old_timer = std::mem::replace(&mut main.timer, timer);
+        let old_handler = std::mem::replace(&mut main.handler, handler);
+        main.restart_asked = false;
+        drop(main);
+        drop(old_timer);
+        drop(old_handler);
+        if connected {
+            check_latency::<P>(&self.shared, &self.main);
+        }
         kResultOk
     }
 

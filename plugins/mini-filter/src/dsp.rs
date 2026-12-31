@@ -14,6 +14,8 @@ use crate::{param, PARAMS};
 /// Octaves of cutoff movement at ±100 % LFO Amount and Env Amount.
 pub const LFO_OCTAVES: f32 = 3.0;
 pub const ENV_OCTAVES: f32 = 5.0;
+/// Modulation can take the cutoff below the knob's 20 Hz minimum.
+pub(super) const MIN_CUTOFF: f32 = 10.0;
 /// Envelope level that gives the full Env Amount (about -8 dBFS).
 const ENV_FULL: f32 = 0.4;
 
@@ -112,7 +114,7 @@ impl C {
 
 /// Magnitude in dB of the filter at `freq` with the cutoff at `cutoff` (no Drive).
 pub fn response_db(kind: Type, slope: Slope, resonance: f32, cutoff: f32, freq: f32, rate: f32) -> f32 {
-    let cutoff = cutoff.clamp(10.0, max_cutoff(rate));
+    let cutoff = cutoff.clamp(MIN_CUTOFF, max_cutoff(rate));
     let w = (PI * (freq / rate).min(0.4999)).tan() / (PI * cutoff / rate).tan();
     let s = C(0.0, w);
     let one = C(1.0, 0.0);
@@ -223,7 +225,8 @@ pub struct Filter {
     svf: [Svf; 2],
     ladder: [Ladder; 2],
     extra: [Ladder; 2],
-    phase: f32,
+    // Accumulate in f64 so multi-bar sweeps stay in time at slow tempos.
+    phase: f64,
     held: f32,
     noise: Noise,
     env: f32,
@@ -240,7 +243,7 @@ pub struct Filter {
 
 impl Filter {
     fn lfo(&mut self, shape: usize) -> f32 {
-        let ph = self.phase;
+        let ph = self.phase as f32;
         match shape {
             0 => (ph * 2.0 * PI).sin(),
             1 => 1.0 - 4.0 * (ph - 0.5).abs(),
@@ -286,7 +289,7 @@ impl Dsp for Filter {
     fn process(&mut self, p: &[f32], left: &mut [f32], right: &mut [f32], ctx: &Ctx) {
         let rate = self.rate;
         let targets = [
-            p[param::CUTOFF].clamp(10.0, max_cutoff(rate)).log2(),
+            p[param::CUTOFF].clamp(MIN_CUTOFF, max_cutoff(rate)).log2(),
             p[param::RESONANCE],
             p[param::DRIVE],
             p[param::MIX] / 100.0,
@@ -303,11 +306,21 @@ impl Dsp for Filter {
         self.fresh = false;
         let kind = Type::from_plain(p[param::TYPE]);
         let slope = Slope::from_plain(p[param::SLOPE]);
+        // An idle stage must not replay old audio when its slope returns. The first ladder
+        // stays live across 24 <-> 48 dB/oct changes.
+        if slope == Slope::Db12 {
+            self.ladder = [Ladder::default(); 2];
+        } else {
+            self.svf = [Svf::default(); 2];
+        }
+        if slope != Slope::Db48 {
+            self.extra = [Ladder::default(); 2];
+        }
         let shape = p[param::LFO_SHAPE] as usize;
-        let lfo_step = lfo_hz(p, ctx.tempo) / rate;
+        let lfo_step = f64::from(lfo_hz(p, ctx.tempo)) / f64::from(rate);
         let attack = 1.0 - (-1.0 / (p[param::ENV_ATTACK] * 0.001 * rate)).exp();
         let release = 1.0 - (-1.0 / (p[param::ENV_RELEASE] * 0.001 * rate)).exp();
-        let (lo, hi) = (10f32.log2(), max_cutoff(rate).log2());
+        let (lo, hi) = (MIN_CUTOFF.log2(), max_cutoff(rate).log2());
         let mut cutoff_hz = 0.0;
 
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
@@ -364,13 +377,14 @@ mod tests {
         p
     }
 
-    fn run_at(p: &[f32], l: &mut [f32], r: &mut [f32], rate: f32, telemetry: &Telemetry, mut each: impl FnMut(usize, &Telemetry)) {
+    fn run_at(p: &[f32], l: &mut [f32], r: &mut [f32], rate: f32, tempo: f32, mut each: impl FnMut(usize, &Telemetry)) {
         let mut dsp = Filter::new(rate);
-        let ctx = Ctx { tempo: 120.0, telemetry, audition: 0, latency: 0 };
+        let telemetry = Telemetry::default();
+        let ctx = Ctx { tempo, telemetry: &telemetry, audition: 0, latency: 0 };
         for start in (0..l.len()).step_by(64) {
             let end = (start + 64).min(l.len());
             dsp.process(p, &mut l[start..end], &mut r[start..end], &ctx);
-            each(start, telemetry);
+            each(start, &telemetry);
         }
     }
 
@@ -380,7 +394,7 @@ mod tests {
         // The phase is built in f64: an f32 phase adds noise near -60 dB that a low-pass passes.
         let mut l: Vec<f32> = (0..n).map(|i| ((i as f64 * freq as f64 / rate as f64).fract() * std::f64::consts::TAU).sin() as f32 * 0.01).collect();
         let mut r = l.clone();
-        run_at(p, &mut l, &mut r, rate, &Telemetry::default(), |_, _| {});
+        run_at(p, &mut l, &mut r, rate, 120.0, |_, _| {});
         let tail = &l[n / 2..];
         let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt();
         20.0 * (rms / (0.01 / 2f32.sqrt())).log10()
@@ -420,6 +434,28 @@ mod tests {
         // because -145 dB at 8x is below what f32 resolves).
         let (d24, d48) = (drop(1, 400.0), drop(2, 400.0));
         assert!((d48 - 2.0 * d24).abs() < 1.0, "48: {d48:.1} vs 2 x {d24:.1}");
+
+        // Excite a stage, leave it idle through silence, then bring it back.
+        let telemetry = Telemetry::default();
+        let ctx = Ctx { tempo: 120.0, telemetry: &telemetry, audition: 0, latency: 0 };
+        for (from, via) in [(0.0, 1.0), (0.0, 2.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0)] {
+            let mut dsp = Filter::new(48000.0);
+            let mut p = params(&[(param::SLOPE, from)]);
+            let (mut l, mut r) = ([0.5; 64], [-0.25; 64]);
+            dsp.process(&p, &mut l, &mut r, &ctx);
+            assert!(l[63].abs() > 0.1 && r[63].abs() > 0.1);
+            p[param::SLOPE] = via;
+            let mut gap = [0.0; 4096];
+            dsp.process(&p, &mut gap, &mut [0.0; 4096], &ctx);
+            if from == 2.0 && via == 1.0 {
+                assert!(gap[0].abs() > 0.1, "48 to 24 dB/oct must keep the first ladder ringing");
+            }
+            p[param::SLOPE] = from;
+            l.fill(0.0);
+            r.fill(0.0);
+            dsp.process(&p, &mut l, &mut r, &ctx);
+            assert!(l.iter().chain(&r).all(|s| s.abs() < 1e-6), "stale audio: {from} -> {via} -> {from}");
+        }
     }
 
     #[test]
@@ -439,10 +475,13 @@ mod tests {
         for s in 0..3 {
             let p = params(&[(param::SLOPE, s as f32), (param::RESONANCE, 100.0), (param::DRIVE, 24.0), (param::CUTOFF, 300.0)]);
             let mut l: Vec<f32> = (0..48000).map(|i| if (i / 4000) % 2 == 0 { 1.0 } else { -1.0 }).collect();
+            let end = l.len() + MiniFilter::tail(&p, 48000.0) as usize;
+            l.resize(end + 1024, 0.0);
             let mut r = l.clone();
-            run_at(&p, &mut l, &mut r, 48000.0, &Telemetry::default(), |_, _| {});
+            run_at(&p, &mut l, &mut r, 48000.0, 120.0, |_, _| {});
             let peak = l.iter().fold(0.0f32, |m, v| m.max(v.abs()));
             assert!(peak.is_finite() && peak < 6.0, "slope {s}: peak {peak}");
+            assert!(l[end..].iter().all(|v| v.abs() < peak * 0.002), "slope {s} outlasted its tail");
         }
     }
 
@@ -478,21 +517,23 @@ mod tests {
         let mut l: Vec<f32> = (0..48000).map(|i| if i < 9600 { (TAU * 220.0 * i as f32 / 48000.0).sin() * 0.7 } else { 0.0 }).collect();
         let mut r = l.clone();
         let mut fc = vec![];
-        run_at(&p, &mut l, &mut r, 48000.0, &Telemetry::default(), |_, t| fc.push(t.meters[0].get()));
+        run_at(&p, &mut l, &mut r, 48000.0, 120.0, |_, t| fc.push(t.meters[0].get()));
         let during = fc[100];
         let after = *fc.last().unwrap();
         assert!(during > 300.0 * 2f32.powf(3.5), "burst cutoff {during}");
         assert!((after / 300.0 - 1.0).abs() < 0.05, "released cutoff {after}");
 
-        // 1 bar at 120 BPM is 2 s: the cutoff peaks once every 96000 samples.
+        // A bar is two seconds at 120 BPM and five at 48 BPM.
         let p = params(&[(param::LFO_SYNC, 1.0), (param::LFO_NOTE, 10.0), (param::LFO_AMOUNT, 100.0)]);
         assert_eq!(lfo_hz(&p, 120.0), 0.5);
-        let (mut l, mut r) = (vec![0.0; 48000 * 5], vec![0.0; 48000 * 5]);
-        let mut fc = vec![];
-        run_at(&p, &mut l, &mut r, 48000.0, &Telemetry::default(), |start, t| fc.push((start, t.meters[0].get())));
-        let peaks: Vec<usize> = fc.windows(3).filter(|w| w[1].1 > w[0].1 && w[1].1 >= w[2].1 && w[1].1 > 1200.0 * 7.0).map(|w| w[1].0).collect();
-        assert!(peaks.len() >= 2, "{peaks:?}");
-        let period = peaks[1] - peaks[0];
-        assert!((period as i64 - 96000).abs() <= 128, "period {period}");
+        for (tempo, bar) in [(120.0, 96_000), (48.0, 240_000)] {
+            let (mut l, mut r) = (vec![0.0; 2 * bar], vec![0.0; 2 * bar]);
+            let mut fc = vec![];
+            run_at(&p, &mut l, &mut r, 48000.0, tempo, |start, t| fc.push((start, t.meters[0].get())));
+            let peaks: Vec<usize> = fc.windows(3).filter(|w| w[1].1 > w[0].1 && w[1].1 >= w[2].1 && w[1].1 > 1200.0 * 7.0).map(|w| w[1].0).collect();
+            assert!(peaks.len() >= 2, "{peaks:?}");
+            let period = peaks[1] - peaks[0];
+            assert!(period.abs_diff(bar) <= 128, "{tempo} BPM: period {period}");
+        }
     }
 }

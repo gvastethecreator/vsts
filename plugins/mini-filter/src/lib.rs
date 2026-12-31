@@ -75,11 +75,23 @@ impl Plugin for MiniFilter {
     type View = Huella;
 
     fn tail(p: &[f32], rate: f32) -> u32 {
-        // Ringing falls by 60 dB in about 2.2·Q / (π·f) at the lowest cutoff the modulation reaches.
-        let q = if p[param::SLOPE] < 0.5 { dsp::svf_q(p[param::RESONANCE]) } else { 1.0 / (1.0 - dsp::ladder_k(p[param::RESONANCE]) / 4.0) };
-        let reach = (p[param::LFO_AMOUNT].abs() / 100.0) * dsp::LFO_OCTAVES + (p[param::ENV_AMOUNT].abs() / 100.0) * dsp::ENV_OCTAVES;
-        let low = (p[param::CUTOFF] * (-reach).exp2()).max(20.0);
-        ((2.2 * q / (std::f32::consts::PI * low)).min(2.0) * rate) as u32
+        // The bilinear transform slows settling near both DC and Nyquist.
+        let base = p[param::CUTOFF].min(dsp::max_cutoff(rate));
+        let reach = ((p[param::LFO_AMOUNT].abs() * dsp::LFO_OCTAVES + p[param::ENV_AMOUNT].abs() * dsp::ENV_OCTAVES) / 100.0).exp2();
+        let low = (base / reach).max(dsp::MIN_CUTOFF);
+        let high = (base * reach).min(dsp::max_cutoff(rate));
+        let slow = (std::f32::consts::TAU * low.min(rate * 0.5 - high) / rate).sin();
+        let db60 = 3.0 * std::f32::consts::LN_10;
+        let settling = match Slope::from_plain(p[param::SLOPE]) {
+            Slope::Db12 => db60 * 2.0 * dsp::svf_q(p[param::RESONANCE]),
+            Slope::Db24 | Slope::Db48 => {
+                // Slowest pole of (1 + s)^4 + k. Allow 24 time constants for up to eight
+                // coincident poles when resonance is off.
+                let damping = 1.0 - (dsp::ladder_k(p[param::RESONANCE]) * 0.25).sqrt().sqrt();
+                (db60 / damping).max(24.0)
+            }
+        };
+        (settling / slow).ceil() as u32
     }
 
     fn editor(view: &mut Huella, kit: &Kit, ui: &mut egui::Ui) {

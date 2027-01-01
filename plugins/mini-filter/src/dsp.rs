@@ -52,7 +52,7 @@ pub fn svf_q(resonance: f32) -> f32 {
 }
 
 /// Ladder feedback: 0 to 3.9, linear in Resonance (it self-oscillates at 4). Measured on the
-/// reference ladder in miniplay's host: its curves fit k = 3.9 x Resonance.
+/// reference ladder in GOAT's host: its curves fit k = 3.9 x Resonance.
 pub fn ladder_k(resonance: f32) -> f32 {
     3.9 * resonance / 100.0
 }

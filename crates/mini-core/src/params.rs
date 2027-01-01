@@ -31,60 +31,37 @@ pub struct ParamDef {
     pub key: &'static str,
     /// The automation name hosts show.
     pub name: &'static str,
-    /// The label under a knob ("Depth" for "Mod Depth").
-    pub short: &'static str,
     pub unit: Unit,
     pub kind: Kind,
     /// Plain default value.
     pub default: f32,
     /// Drawn from the centre (pan-like values).
     pub bipolar: bool,
-    /// Short option labels for segmented buttons ("LP" for "Low-pass").
-    pub labels: Option<&'static [&'static str]>,
 }
 
 impl ParamDef {
-    /// Every plugin's last parameter. Hosts that own bypass (miniplay's rack) hide it.
+    /// Every plugin's last parameter. Hosts that own bypass (GOAT's rack) hide it.
     pub const BYPASS: ParamDef = ParamDef::toggle("bypass", "Bypass", false);
 
     pub const fn linear(key: &'static str, name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Self {
-        Self { key, name, short: name, unit, kind: Kind::Linear { min, max }, default, bipolar: false, labels: None }
+        Self { key, name, unit, kind: Kind::Linear { min, max }, default, bipolar: false }
     }
 
     pub const fn log(key: &'static str, name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Self {
-        Self { key, name, short: name, unit, kind: Kind::Log { min, max }, default, bipolar: false, labels: None }
+        Self { key, name, unit, kind: Kind::Log { min, max }, default, bipolar: false }
     }
 
     pub const fn choice(key: &'static str, name: &'static str, options: &'static [&'static str], default: usize) -> Self {
-        Self { key, name, short: name, unit: Unit::None, kind: Kind::Choice(options), default: default as f32, bipolar: false, labels: None }
+        Self { key, name, unit: Unit::None, kind: Kind::Choice(options), default: default as f32, bipolar: false }
     }
 
     pub const fn toggle(key: &'static str, name: &'static str, default: bool) -> Self {
-        Self { key, name, short: name, unit: Unit::None, kind: Kind::Toggle, default: default as u8 as f32, bipolar: false, labels: None }
-    }
-
-    pub const fn short(mut self, short: &'static str) -> Self {
-        self.short = short;
-        self
+        Self { key, name, unit: Unit::None, kind: Kind::Toggle, default: default as u8 as f32, bipolar: false }
     }
 
     pub const fn bipolar(mut self) -> Self {
         self.bipolar = true;
         self
-    }
-
-    pub const fn labels(mut self, labels: &'static [&'static str]) -> Self {
-        self.labels = Some(labels);
-        self
-    }
-
-    /// Labels for segmented buttons: the short labels, or the option names.
-    pub fn step_labels(&self) -> &'static [&'static str] {
-        match (self.labels, &self.kind) {
-            (Some(labels), _) => labels,
-            (None, Kind::Choice(options)) => options,
-            _ => &[],
-        }
     }
 
     /// Number of discrete steps minus one (0 for continuous parameters).

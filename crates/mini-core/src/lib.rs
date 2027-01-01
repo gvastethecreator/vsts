@@ -21,7 +21,7 @@ pub enum Theme {
     Light,
 }
 
-/// miniplay's surface styles (`lado-app/src/surface.rs`).
+/// GOAT's surface styles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Surface {
     Flat,

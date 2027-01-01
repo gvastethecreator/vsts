@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 
 use mini_core::Ring;
 
-use crate::egui::{pos2, Color32, Painter, Pos2, Rect};
+use crate::egui::{pos2, Pos2, Rect};
 use crate::plot;
 
 pub const SIZE: usize = 4096;
@@ -96,12 +96,6 @@ impl Analyzer {
             x += step;
         }
         out
-    }
-
-    /// Draws the spectrum as a filled area under its curve.
-    pub fn draw(&self, painter: &Painter, rect: Rect, sample_rate: f32, top_db: f32, bottom_db: f32, fill: Color32) {
-        let points = self.points(rect, sample_rate, top_db, bottom_db);
-        plot::fill_under(painter, &points, rect.bottom(), fill);
     }
 }
 

@@ -31,13 +31,13 @@ pub static PARAMS: [ParamDef; 15] = [
     ParamDef::linear("knee", "Knee", 0.0, 24.0, 6.0, Unit::Db),
     ParamDef::log("attack", "Attack", 0.05, 200.0, 10.0, Unit::Ms),
     ParamDef::log("release", "Release", 5.0, 2000.0, 120.0, Unit::Ms),
-    ParamDef::toggle("auto_release", "Auto Release", false).short("Auto"),
+    ParamDef::toggle("auto_release", "Auto Release", false),
     ParamDef::linear("makeup", "Makeup", -12.0, 24.0, 0.0, Unit::Db),
-    ParamDef::toggle("auto_makeup", "Auto Makeup", false).short("Auto"),
+    ParamDef::toggle("auto_makeup", "Auto Makeup", false),
     ParamDef::choice("detection", "Detection", &["Peak", "RMS"], 0),
     ParamDef::linear("lookahead", "Lookahead", 0.0, 10.0, 0.0, Unit::Ms),
-    ParamDef::log("sc_high_pass", "SC High-pass", 20.0, 500.0, 20.0, Unit::Hz).short("SC HPF"),
-    ParamDef::linear("stereo_link", "Stereo Link", 0.0, 100.0, 100.0, Unit::Percent).short("Link"),
+    ParamDef::log("sc_high_pass", "SC High-pass", 20.0, 500.0, 20.0, Unit::Hz),
+    ParamDef::linear("stereo_link", "Stereo Link", 0.0, 100.0, 100.0, Unit::Percent),
     ParamDef::linear("mix", "Mix", 0.0, 100.0, 100.0, Unit::Percent),
     ParamDef::linear("output", "Output", -24.0, 12.0, 0.0, Unit::Db).bipolar(),
     ParamDef::BYPASS,
@@ -61,12 +61,9 @@ impl Plugin for MiniCompressor {
         description: c"Clean feed-forward compressor for glue and punch",
         clap_features: &[c"audio-effect", c"compressor", c"stereo"],
         vst3_category: "Fx|Dynamics",
-        short_name: "compressor",
-        accent: (0xf2685a, 0xc9402f),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["threshold", "ratio", "attack", "release", "makeup", "mix"];
     type Dsp = Compressor;
     type View = Huella;
 

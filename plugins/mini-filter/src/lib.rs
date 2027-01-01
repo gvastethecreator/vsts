@@ -29,19 +29,19 @@ pub mod param {
 const NOTES: &[&str] = &["1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/2D", "1 bar", "2 bars", "4 bars"];
 
 pub static PARAMS: [ParamDef; 16] = [
-    ParamDef::choice("type", "Type", &["Low-pass", "Band-pass", "High-pass", "Notch"], 0).labels(&["LP", "BP", "HP", "Notch"]),
-    ParamDef::choice("slope", "Slope", &["12 dB/oct", "24 dB/oct", "48 dB/oct"], 1).labels(&["12", "24", "48"]),
+    ParamDef::choice("type", "Type", &["Low-pass", "Band-pass", "High-pass", "Notch"], 0),
+    ParamDef::choice("slope", "Slope", &["12 dB/oct", "24 dB/oct", "48 dB/oct"], 1),
     ParamDef::log("cutoff", "Cutoff", 20.0, 20000.0, 1200.0, Unit::Hz),
     ParamDef::linear("resonance", "Resonance", 0.0, 100.0, 25.0, Unit::Percent),
     ParamDef::linear("drive", "Drive", 0.0, 24.0, 0.0, Unit::Db),
-    ParamDef::log("lfo_rate", "LFO Rate", 0.01, 20.0, 0.5, Unit::Hz).short("Rate"),
-    ParamDef::toggle("lfo_sync", "LFO Sync", false).short("Sync"),
-    ParamDef::choice("lfo_note", "LFO Note", NOTES, 10).short("Note"),
-    ParamDef::choice("lfo_shape", "LFO Shape", &["Sine", "Triangle", "Saw", "Square", "Random"], 0).labels(&["Sin", "Tri", "Saw", "Sq", "Rnd"]).short("Shape"),
-    ParamDef::linear("lfo_amount", "LFO Amount", -100.0, 100.0, 0.0, Unit::Percent).short("Amount").bipolar(),
-    ParamDef::linear("env_amount", "Env Amount", -100.0, 100.0, 0.0, Unit::Percent).short("Amount").bipolar(),
-    ParamDef::log("env_attack", "Env Attack", 0.1, 200.0, 5.0, Unit::Ms).short("Attack"),
-    ParamDef::log("env_release", "Env Release", 5.0, 2000.0, 150.0, Unit::Ms).short("Release"),
+    ParamDef::log("lfo_rate", "LFO Rate", 0.01, 20.0, 0.5, Unit::Hz),
+    ParamDef::toggle("lfo_sync", "LFO Sync", false),
+    ParamDef::choice("lfo_note", "LFO Note", NOTES, 10),
+    ParamDef::choice("lfo_shape", "LFO Shape", &["Sine", "Triangle", "Saw", "Square", "Random"], 0),
+    ParamDef::linear("lfo_amount", "LFO Amount", -100.0, 100.0, 0.0, Unit::Percent).bipolar(),
+    ParamDef::linear("env_amount", "Env Amount", -100.0, 100.0, 0.0, Unit::Percent).bipolar(),
+    ParamDef::log("env_attack", "Env Attack", 0.1, 200.0, 5.0, Unit::Ms),
+    ParamDef::log("env_release", "Env Release", 5.0, 2000.0, 150.0, Unit::Ms),
     ParamDef::linear("mix", "Mix", 0.0, 100.0, 100.0, Unit::Percent),
     ParamDef::linear("output", "Output", -24.0, 12.0, 0.0, Unit::Db).bipolar(),
     ParamDef::BYPASS,
@@ -65,12 +65,9 @@ impl Plugin for MiniFilter {
         description: c"Analog-style multimode filter with LFO and envelope",
         clap_features: &[c"audio-effect", c"filter", c"stereo"],
         vst3_category: "Fx|Filter",
-        short_name: "filter",
-        accent: (0xf2b33d, 0xa86d00),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["cutoff", "resonance", "lfo_amount", "env_amount", "mix", "type"];
     type Dsp = Filter;
     type View = Huella;
 

@@ -33,8 +33,8 @@ pub static PARAMS: [ParamDef; 15] = [
     ParamDef::toggle("sync", "Sync", false),
     ParamDef::choice("note", "Note", NOTES, 10),
     ParamDef::linear("depth", "Depth", 0.0, 100.0, 50.0, Unit::Percent),
-    ParamDef::choice("lfo_shape", "LFO Shape", &["Sine", "Triangle", "Random"], 0).labels(&["Sin", "Tri", "Rnd"]).short("Shape"),
-    ParamDef::linear("stereo_phase", "Stereo Phase", 0.0, 180.0, 90.0, Unit::Degrees).short("Phase"),
+    ParamDef::choice("lfo_shape", "LFO Shape", &["Sine", "Triangle", "Random"], 0),
+    ParamDef::linear("stereo_phase", "Stereo Phase", 0.0, 180.0, 90.0, Unit::Degrees),
     ParamDef::choice("voices", "Voices", &["1", "2", "3", "4"], 1),
     ParamDef::log("delay", "Delay", 0.1, 40.0, 7.0, Unit::Ms),
     ParamDef::linear("spread", "Spread", 0.0, 100.0, 70.0, Unit::Percent),
@@ -132,12 +132,9 @@ impl Plugin for MiniChorus {
         description: c"Chorus, flanger and vibrato",
         clap_features: &[c"audio-effect", c"chorus", c"flanger", c"stereo"],
         vst3_category: "Fx|Modulation",
-        short_name: "chorus",
-        accent: (0xe46ee0, 0xa83aa5),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["rate", "depth", "delay", "feedback", "mix", "mode"];
     type Dsp = Chorus;
     type View = Huella;
 

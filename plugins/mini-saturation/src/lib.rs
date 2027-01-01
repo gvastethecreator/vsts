@@ -22,9 +22,9 @@ pub mod param {
 
 pub static PARAMS: [ParamDef; 10] = [
     ParamDef::linear("drive", "Drive", 0.0, 36.0, 6.0, Unit::Db),
-    ParamDef::choice("shape", "Shape", &["Tape", "Tube", "Soft Clip", "Hard Clip", "Fold"], 0).labels(&["Tape", "Tube", "Soft", "Hard", "Fold"]),
+    ParamDef::choice("shape", "Shape", &["Tape", "Tube", "Soft Clip", "Hard Clip", "Fold"], 0),
     ParamDef::linear("bias", "Bias", -100.0, 100.0, 0.0, Unit::Percent).bipolar(),
-    ParamDef::toggle("auto_gain", "Auto Gain", true).short("Auto gain"),
+    ParamDef::toggle("auto_gain", "Auto Gain", true),
     ParamDef::linear("tone", "Tone", -100.0, 100.0, 0.0, Unit::Percent).bipolar(),
     ParamDef::log("low_cut", "Low Cut", 20.0, 500.0, 20.0, Unit::Hz),
     ParamDef::choice("oversampling", "Oversampling", &["Off", "2×", "4×", "8×"], 2),
@@ -51,12 +51,9 @@ impl Plugin for MiniSaturation {
         description: c"Oversampled tape, tube, clip and fold saturation",
         clap_features: &[c"audio-effect", c"distortion", c"stereo"],
         vst3_category: "Fx|Distortion",
-        short_name: "saturation",
-        accent: (0xff8a3d, 0xc85a12),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["drive", "bias", "tone", "mix", "output", "shape"];
     type Dsp = Saturation;
     type View = Huella;
 

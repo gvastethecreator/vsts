@@ -70,19 +70,13 @@ pub struct Telemetry {
     pub output: [Ring; 2],
     /// Only processors that report gain reduction allocate this ring.
     pub(crate) reduction: OnceLock<Ring>,
-    /// Peak input and output since the editor last read them.
-    pub peaks: [AtomicF32; 2],
     /// Plugin-defined live values (gain reduction, LFO phase, ...).
     pub meters: [AtomicF32; 8],
 }
 
 impl Telemetry {
-    /// Copy new complete stereo frames on the editor thread. Never retry or
-    /// stall the writer. On overrun, start a new take at the oldest valid frame.
-    pub fn read(&self, cursor: &mut usize, dst: &mut Vec<[f32; 4]>) -> bool {
-        self.read_history(cursor, dst, None).0
-    }
-
+    /// Copies new complete stereo frames on the editor thread. Never retries or stalls the writer.
+    /// On overrun, starts a new take at the oldest valid frame.
     /// Returns (discontinuity, latency in samples). When collecting reduction,
     /// keep only the latest run of frames with the same delay as the output.
     pub fn read_history(&self, cursor: &mut usize, dst: &mut Vec<[f32; 4]>, mut reduction: Option<&mut Vec<f32>>) -> (bool, u32) {
@@ -114,18 +108,5 @@ impl Telemetry {
         }
         *cursor = end;
         (count > n, latency)
-    }
-
-    /// Raises a peak meter; the editor reads and clears it with [`Telemetry::take_peak`].
-    pub fn raise_peak(&self, index: usize, value: f32) {
-        if value > self.peaks[index].get() {
-            self.peaks[index].set(value);
-        }
-    }
-
-    pub fn take_peak(&self, index: usize) -> f32 {
-        let v = self.peaks[index].get();
-        self.peaks[index].set(0.0);
-        v
     }
 }

@@ -6,7 +6,7 @@
 //! The detector holds each peak for 50 ms before it falls, so the gain does not ripple inside a
 //! bass cycle (no added distortion), and the attack runs through two smoothing stages (a soft
 //! S-shaped onset). Both follow measurements of a clean digital reference compressor in
-//! miniplay's host: release lands near Release + 50 ms, attack near twice Attack.
+//! GOAT's host: release lands near Release + 50 ms, attack near twice Attack.
 //!
 //! Lookahead delays the audio and is the reported latency. A new Lookahead asks the host for a
 //! restart; until then the engine keeps the latency it was activated with (`Ctx::latency`) and
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn attack_and_release_land_where_the_reference_does() {
-        // Measured on the reference compressor in miniplay's host (10 ms / 100 ms): 63 % of the
+        // Measured on the reference compressor in GOAT's host (10 ms / 100 ms): 63 % of the
         // attack after 25 ms (two stages), of the release after 159 ms (a hold, then Release).
         let p = params(&[(param::THRESHOLD, -30.0), (param::RATIO, 20.0), (param::KNEE, 0.0), (param::ATTACK, 10.0), (param::RELEASE, 100.0)]);
         let n = lat(&p);

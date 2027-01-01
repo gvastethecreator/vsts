@@ -8,10 +8,6 @@ pub fn db_to_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
-pub fn gain_to_db(gain: f32) -> f32 {
-    20.0 * gain.max(1e-12).log10()
-}
-
 /// Sets flush-to-zero and denormals-are-zero for the current thread until dropped, then
 /// restores the previous mode. Create one at the top of every audio callback.
 pub struct DenormalGuard {

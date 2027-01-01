@@ -32,15 +32,15 @@ pub static PARAMS: [ParamDef; 17] = [
     ParamDef::linear("size", "Size", 0.0, 100.0, 50.0, Unit::Percent),
     ParamDef::log("decay", "Decay", 0.1, 20.0, 2.2, Unit::Seconds),
     ParamDef::linear("predelay", "Pre-delay", 0.0, 250.0, 12.0, Unit::Ms),
-    ParamDef::toggle("predelay_sync", "Pre-delay Sync", false).short("Sync"),
-    ParamDef::choice("predelay_note", "Pre-delay Note", NOTES, 1).short("Pre-delay"),
+    ParamDef::toggle("predelay_sync", "Pre-delay Sync", false),
+    ParamDef::choice("predelay_note", "Pre-delay Note", NOTES, 1),
     ParamDef::linear("diffusion", "Diffusion", 0.0, 100.0, 80.0, Unit::Percent),
     ParamDef::log("low_cut", "Low Cut", 20.0, 1000.0, 120.0, Unit::Hz),
     ParamDef::log("high_cut", "High Cut", 1000.0, 20000.0, 9000.0, Unit::Hz),
     ParamDef::linear("damping", "Damping", 0.0, 100.0, 45.0, Unit::Percent),
     ParamDef::linear("width", "Width", 0.0, 200.0, 100.0, Unit::Percent),
-    ParamDef::linear("mod_depth", "Mod Depth", 0.0, 100.0, 20.0, Unit::Percent).short("Depth"),
-    ParamDef::log("mod_rate", "Mod Rate", 0.05, 5.0, 0.6, Unit::Hz).short("Rate"),
+    ParamDef::linear("mod_depth", "Mod Depth", 0.0, 100.0, 20.0, Unit::Percent),
+    ParamDef::log("mod_rate", "Mod Rate", 0.05, 5.0, 0.6, Unit::Hz),
     ParamDef::linear("ducking", "Ducking", 0.0, 100.0, 0.0, Unit::Percent),
     ParamDef::toggle("freeze", "Freeze", false),
     ParamDef::linear("mix", "Mix", 0.0, 100.0, 30.0, Unit::Percent),
@@ -66,12 +66,9 @@ impl Plugin for MiniReverb {
         description: c"Smooth algorithmic hall and plate reverb",
         clap_features: &[c"audio-effect", c"reverb", c"stereo"],
         vst3_category: "Fx|Reverb",
-        short_name: "reverb",
-        accent: (0x8f8cff, 0x5250d4),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["size", "decay", "predelay", "damping", "width", "mix"];
     type Dsp = Reverb;
     type View = Huella;
 

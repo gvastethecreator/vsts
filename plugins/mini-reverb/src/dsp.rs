@@ -191,7 +191,7 @@ impl Dsp for Reverb {
                         f.set(p[param::HIGH_CUT], rate);
                     }
                 }
-                // Wet level measured on kHs Reverb in miniplay's host: about -5 dB of the input's
+                // Wet level measured on kHs Reverb in GOAT's host: about -5 dB of the input's
                 // energy at 2 s, rising 1.6 dB per doubling of Decay, like a real room.
                 let g = loop_gain(MEAN_LINE_MS * 0.001 * rate * size, decay, rate);
                 self.wet_gain = (1.0 - g * g).sqrt() * 0.32 * WET_LEVEL * (decay / 2.0).max(0.05).powf(0.2);

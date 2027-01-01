@@ -22,19 +22,17 @@ pub mod param {
 }
 
 const TYPES: &[&str] = &["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"];
-const TYPE_LABELS: &[&str] = &["LC", "LS", "Bell", "Notch", "HS", "HC"];
 const SLOPES: &[&str] = &["12 dB/oct", "24 dB/oct", "48 dB/oct"];
-const SLOPE_LABELS: &[&str] = &["12", "24", "48"];
 
 macro_rules! band {
     ($n:literal, $kind:expr, $freq:expr, $q:expr, $on:expr) => {
         [
-            ParamDef::toggle(concat!("b", $n, "_on"), concat!("Band ", $n, " On"), $on).short("On"),
-            ParamDef::choice(concat!("b", $n, "_type"), concat!("Band ", $n, " Type"), TYPES, $kind).labels(TYPE_LABELS).short("Type"),
-            ParamDef::log(concat!("b", $n, "_freq"), concat!("Band ", $n, " Freq"), 20.0, 20000.0, $freq, Unit::Hz).short("Freq"),
-            ParamDef::linear(concat!("b", $n, "_gain"), concat!("Band ", $n, " Gain"), -24.0, 24.0, 0.0, Unit::Db).short("Gain").bipolar(),
-            ParamDef::log(concat!("b", $n, "_q"), concat!("Band ", $n, " Q"), 0.1, 18.0, $q, Unit::None).short("Q"),
-            ParamDef::choice(concat!("b", $n, "_slope"), concat!("Band ", $n, " Slope"), SLOPES, 1).labels(SLOPE_LABELS).short("Slope"),
+            ParamDef::toggle(concat!("b", $n, "_on"), concat!("Band ", $n, " On"), $on),
+            ParamDef::choice(concat!("b", $n, "_type"), concat!("Band ", $n, " Type"), TYPES, $kind),
+            ParamDef::log(concat!("b", $n, "_freq"), concat!("Band ", $n, " Freq"), 20.0, 20000.0, $freq, Unit::Hz),
+            ParamDef::linear(concat!("b", $n, "_gain"), concat!("Band ", $n, " Gain"), -24.0, 24.0, 0.0, Unit::Db).bipolar(),
+            ParamDef::log(concat!("b", $n, "_q"), concat!("Band ", $n, " Q"), 0.1, 18.0, $q, Unit::None),
+            ParamDef::choice(concat!("b", $n, "_slope"), concat!("Band ", $n, " Slope"), SLOPES, 1),
         ]
     };
 }
@@ -79,12 +77,9 @@ impl Plugin for MiniEq {
         description: c"Six-band analog-matched parametric EQ",
         clap_features: &[c"audio-effect", c"equalizer", c"stereo"],
         vst3_category: "Fx|EQ",
-        short_name: "EQ",
-        accent: (0x5fd16f, 0x228a36),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["b2_gain", "b3_gain", "b4_gain", "b5_gain", "scale", "output"];
     type Dsp = Eq;
     type View = Huella;
 

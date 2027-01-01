@@ -28,10 +28,6 @@ pub struct Info {
     pub clap_features: &'static [&'static CStr],
     /// VST3 sub-categories ("Fx|Reverb").
     pub vst3_category: &'static str,
-    /// The word after "mini" in the editor header ("reverb").
-    pub short_name: &'static str,
-    /// The plugin's accent for dark and for light (0xRRGGBB).
-    pub accent: (u32, u32),
 }
 
 impl Info {
@@ -46,8 +42,6 @@ pub trait Plugin: 'static {
     const PARAMS: &'static [ParamDef];
     /// Factory presets: plain values over the defaults.
     const PRESETS: &'static [Preset];
-    /// Parameter keys for miniplay's compact rack card, in order.
-    const CARD: &'static [&'static str];
     type Dsp: Dsp;
     /// Editor-side state that lives as long as one open editor (histories, smoothed spectra).
     type View: Default + 'static;

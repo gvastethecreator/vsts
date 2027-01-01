@@ -35,7 +35,7 @@ pub static PARAMS: [ParamDef; 17] = [
     ParamDef::toggle("sync", "Sync", true),
     ParamDef::choice("note_l", "Note L", NOTES, 7),
     ParamDef::choice("note_r", "Note R", NOTES, 7),
-    ParamDef::toggle("link", "Link L/R", true).short("Link"),
+    ParamDef::toggle("link", "Link L/R", true),
     ParamDef::linear("feedback", "Feedback", 0.0, 100.0, 40.0, Unit::Percent),
     ParamDef::choice("mode", "Mode", &["Normal", "Ping-pong", "Cross"], 1),
     ParamDef::linear("width", "Width", 0.0, 100.0, 100.0, Unit::Percent),
@@ -67,12 +67,9 @@ impl Plugin for MiniDelay {
         description: c"Stereo tape and digital delay",
         clap_features: &[c"audio-effect", c"delay", c"stereo"],
         vst3_category: "Fx|Delay",
-        short_name: "delay",
-        accent: (0x3cc8e6, 0x0b84a5),
     };
     const PARAMS: &'static [ParamDef] = &PARAMS;
     const PRESETS: &'static [Preset] = &PRESETS;
-    const CARD: &'static [&'static str] = &["time_l", "feedback", "high_cut", "ducking", "mix", "mode"];
     type Dsp = Delay;
     type View = Huella;
 

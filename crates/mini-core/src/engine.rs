@@ -126,7 +126,6 @@ impl<D: Dsp> Engine<D> {
                 }
                 telemetry.input[0].push(l);
                 telemetry.input[1].push(r);
-                telemetry.raise_peak(0, peak(l).max(peak(r)));
             }
             self.dsp.process(&self.values, l, r, &ctx);
             for i in 0..n {
@@ -147,7 +146,6 @@ impl<D: Dsp> Engine<D> {
                         ring.push(&buffer[..n]);
                     }
                 }
-                telemetry.raise_peak(1, peak(l).max(peak(r)));
                 telemetry.sequence.fetch_add(1, Ordering::Release);
             }
             if right.is_none() {
@@ -158,8 +156,4 @@ impl<D: Dsp> Engine<D> {
             start = end;
         }
     }
-}
-
-fn peak(x: &[f32]) -> f32 {
-    x.iter().fold(0.0, |m, s| m.max(s.abs()))
 }

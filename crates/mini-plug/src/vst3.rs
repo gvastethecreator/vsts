@@ -701,7 +701,7 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
         let scale = self.scale();
         match &lock(&self.state).window {
             Some(window) => window.set_size(physical),
-            None => self.shared.set_editor_size(mini_ui::constrain(((physical.0 as f32 / scale) as u32, (physical.1 as f32 / scale) as u32))),
+            None => self.shared.set_editor_size(mini_ui::logical(physical, scale)),
         }
         kResultOk
     }
@@ -725,7 +725,7 @@ impl<P: Plugin> IPlugViewTrait for View<P> {
         }
         let r = &mut *rect;
         let scale = self.scale();
-        let logical = mini_ui::constrain((((r.right - r.left).max(1) as f32 / scale) as u32, ((r.bottom - r.top).max(1) as f32 / scale) as u32));
+        let logical = mini_ui::logical(((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32), scale);
         let (w, h) = mini_ui::physical(logical, scale);
         r.right = r.left + w as int32;
         r.bottom = r.top + h as int32;

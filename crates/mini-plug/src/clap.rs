@@ -670,10 +670,6 @@ unsafe extern "C" fn gui_set_scale<P: Plugin>(plugin: *const clap_plugin, scale:
     attach::<P>(this, parent as *mut c_void)
 }
 
-fn logical(physical: (u32, u32), scale: f32) -> (u32, u32) {
-    mini_ui::constrain(((physical.0 as f32 / scale).round() as u32, (physical.1 as f32 / scale).round() as u32))
-}
-
 unsafe extern "C" fn gui_get_size<P: Plugin>(plugin: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
     let this = Instance::<P>::from(plugin);
     let (w, h) = mini_ui::physical(mini_ui::constrain(this.shared.editor_size(mini_ui::DEFAULT_SIZE)), this.main().scale);
@@ -693,7 +689,7 @@ unsafe extern "C" fn gui_resize_hints(_plugin: *const clap_plugin, hints: *mut c
 
 unsafe extern "C" fn gui_adjust_size<P: Plugin>(plugin: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
     let scale = Instance::<P>::from(plugin).main().scale;
-    let (w, h) = mini_ui::physical(logical((*width, *height), scale), scale);
+    let (w, h) = mini_ui::physical(mini_ui::logical((*width, *height), scale), scale);
     *width = w;
     *height = h;
     true
@@ -704,7 +700,7 @@ unsafe extern "C" fn gui_set_size<P: Plugin>(plugin: *const clap_plugin, width: 
     let main = this.main();
     match &main.window {
         Some(window) => window.set_size((width, height)),
-        None => this.shared.set_editor_size(logical((width, height), main.scale)),
+        None => this.shared.set_editor_size(mini_ui::logical((width, height), main.scale)),
     }
     true
 }

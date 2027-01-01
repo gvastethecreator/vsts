@@ -80,8 +80,7 @@ pub struct Window {
 impl Window {
     /// The host resized the window (physical pixels).
     pub fn set_size(&self, physical: (u32, u32)) {
-        let logical = constrain(((physical.0 as f32 / self.scale).round() as u32, (physical.1 as f32 / self.scale).round() as u32));
-        self.shared.set_editor_size(logical);
+        self.shared.set_editor_size(logical(physical, self.scale));
         self.pending.set(physical);
     }
 }
@@ -99,6 +98,11 @@ fn options(title: &str, (w, h): (u32, u32)) -> EguiWindowSettings {
 
 pub fn physical((w, h): (u32, u32), scale: f32) -> (u32, u32) {
     ((w as f32 * scale).round() as u32, (h as f32 * scale).round() as u32)
+}
+
+/// The editor size for a physical window size, within the allowed range. Reverses [`physical`].
+pub fn logical((w, h): (u32, u32), scale: f32) -> (u32, u32) {
+    constrain(((w as f32 / scale).round() as u32, (h as f32 / scale).round() as u32))
 }
 
 /// Opens an editor inside `parent` at the host's `scale`, at the saved size.
@@ -152,4 +156,19 @@ pub(crate) fn setup(ctx: &egui::Context) {
         style.text_styles.insert(TextStyle::Body, FontId::new(12.0, FontFamily::Proportional));
         style.interaction.tooltip_delay = 0.8;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_sizes_survive_every_windows_scale() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for w in MIN_SIZE.0..=MAX_SIZE.0 {
+                let size = (w, MIN_SIZE.1 + (w - MIN_SIZE.0) * 5 / 8);
+                assert_eq!(logical(physical(size, scale), scale), size, "at {scale}");
+            }
+        }
+    }
 }

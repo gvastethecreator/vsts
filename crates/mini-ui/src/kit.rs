@@ -89,12 +89,7 @@ impl<'a> Kit<'a> {
         let mut m = self.memory();
         if let Some(before) = m.pending.take() {
             if before != values {
-                let slot = m.slot;
-                m.undo[slot].push(before);
-                if m.undo[slot].len() > 200 {
-                    m.undo[slot].remove(0);
-                }
-                m.redo[slot].clear();
+                record(&mut m, before);
             }
         }
         m.last_step = None;
@@ -121,7 +116,9 @@ impl<'a> Kit<'a> {
     }
 
     /// Moves every parameter to `values` (normalized), reporting each change to the host.
+    /// The next wheel or arrow step starts its own undo entry.
     fn apply(&self, values: &[f32]) {
+        self.memory().last_step = None;
         for (i, &v) in values.iter().enumerate() {
             if i != self.shared.bypass_index() && (self.shared.params.get(i) - v).abs() > 1e-7 {
                 self.host.begin(i);
@@ -135,10 +132,7 @@ impl<'a> Kit<'a> {
     fn apply_as_edit(&self, values: &[f32]) {
         let before = self.values();
         self.apply(values);
-        let mut m = self.memory();
-        let slot = m.slot;
-        m.undo[slot].push(before);
-        m.redo[slot].clear();
+        record(&mut self.memory(), before);
     }
 
     pub fn undo(&self) {
@@ -299,6 +293,16 @@ impl<'a> Kit<'a> {
     }
 }
 
+/// Adds an undo entry to the current slot, keeping the latest 200.
+fn record(m: &mut mini_core::EditorMemory, before: Vec<f32>) {
+    let slot = m.slot;
+    m.undo[slot].push(before);
+    if m.undo[slot].len() > 200 {
+        m.undo[slot].remove(0);
+    }
+    m.redo[slot].clear();
+}
+
 /// Wheel notches in this frame, up positive. A touchpad sends fractions of one.
 /// Egui's smoothed scroll spreads a notch over many frames and turns sideways with Shift.
 pub(crate) fn notches(ui: &Ui) -> f32 {
@@ -315,4 +319,25 @@ pub(crate) fn notches(ui: &Ui) -> f32 {
 /// Clamps a logical size into the allowed range.
 pub fn constrain((w, h): (u32, u32)) -> (u32, u32) {
     (w.clamp(MIN_SIZE.0, MAX_SIZE.0), h.clamp(MIN_SIZE.1, MAX_SIZE.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mini_core::{ParamDef, Unit};
+
+    static DEFS: [ParamDef; 2] = [ParamDef::linear("a", "A", 0.0, 1.0, 0.0, Unit::None), ParamDef::BYPASS];
+
+    #[test]
+    fn a_step_right_after_undo_can_be_undone() {
+        let shared = Shared::new(&DEFS);
+        let kit = Kit { shared: &shared, host: &(), presets: &[] };
+        kit.step(0, 0.2, 0.0);
+        kit.undo();
+        kit.step(0, 0.4, 0.1);
+        kit.undo();
+        assert_eq!(shared.params.get(0), 0.0);
+        kit.redo();
+        assert_eq!(shared.params.get(0), 0.4, "redo returns the new step, not the one before it");
+    }
 }

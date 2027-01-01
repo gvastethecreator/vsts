@@ -1,0 +1,42 @@
+clap dev.gvaste.mini.eq
+vst3 GvasteMiniEq0001
+0 b1_on Toggle
+1 b1_type Choice(["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"])
+2 b1_freq Log { min: 20.0, max: 20000.0 }
+3 b1_gain Linear { min: -24.0, max: 24.0 }
+4 b1_q Log { min: 0.1, max: 18.0 }
+5 b1_slope Choice(["12 dB/oct", "24 dB/oct", "48 dB/oct"])
+6 b2_on Toggle
+7 b2_type Choice(["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"])
+8 b2_freq Log { min: 20.0, max: 20000.0 }
+9 b2_gain Linear { min: -24.0, max: 24.0 }
+10 b2_q Log { min: 0.1, max: 18.0 }
+11 b2_slope Choice(["12 dB/oct", "24 dB/oct", "48 dB/oct"])
+12 b3_on Toggle
+13 b3_type Choice(["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"])
+14 b3_freq Log { min: 20.0, max: 20000.0 }
+15 b3_gain Linear { min: -24.0, max: 24.0 }
+16 b3_q Log { min: 0.1, max: 18.0 }
+17 b3_slope Choice(["12 dB/oct", "24 dB/oct", "48 dB/oct"])
+18 b4_on Toggle
+19 b4_type Choice(["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"])
+20 b4_freq Log { min: 20.0, max: 20000.0 }
+21 b4_gain Linear { min: -24.0, max: 24.0 }
+22 b4_q Log { min: 0.1, max: 18.0 }
+23 b4_slope Choice(["12 dB/oct", "24 dB/oct", "48 dB/oct"])
+24 b5_on Toggle
+25 b5_type Choice(["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"])
+26 b5_freq Log { min: 20.0, max: 20000.0 }
+27 b5_gain Linear { min: -24.0, max: 24.0 }
+28 b5_q Log { min: 0.1, max: 18.0 }
+29 b5_slope Choice(["12 dB/oct", "24 dB/oct", "48 dB/oct"])
+30 b6_on Toggle
+31 b6_type Choice(["Low Cut", "Low Shelf", "Bell", "Notch", "High Shelf", "High Cut"])
+32 b6_freq Log { min: 20.0, max: 20000.0 }
+33 b6_gain Linear { min: -24.0, max: 24.0 }
+34 b6_q Log { min: 0.1, max: 18.0 }
+35 b6_slope Choice(["12 dB/oct", "24 dB/oct", "48 dB/oct"])
+36 scale Linear { min: 0.0, max: 200.0 }
+37 mix Linear { min: 0.0, max: 100.0 }
+38 output Linear { min: -24.0, max: 12.0 }
+39 bypass Toggle

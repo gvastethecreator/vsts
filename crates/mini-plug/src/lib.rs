@@ -136,5 +136,19 @@ macro_rules! export {
         #[allow(non_upper_case_globals)]
         #[no_mangle]
         pub static clap_entry: $crate::clap::sys::entry::clap_plugin_entry = $crate::clap::entry(mini_clap_get_factory);
+
+        /// Saved sessions and host automation depend on `saved-format.txt`: plugin ids, then each
+        /// parameter in host-id order with its key and mapping. A difference breaks them.
+        #[cfg(test)]
+        #[test]
+        fn saved_sessions_keep_loading() {
+            let info = <$plugin as $crate::Plugin>::INFO;
+            let mut now = ::std::format!("clap {}\nvst3 {}\n", info.clap_id.to_str().unwrap(), info.vst3_id.escape_ascii());
+            for (id, def) in <$plugin as $crate::Plugin>::PARAMS.iter().enumerate() {
+                now += &::std::format!("{id} {} {:?}\n", def.key, def.kind);
+            }
+            let saved = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/saved-format.txt")).replace('\r', "");
+            assert!(now == saved, "the saved format changed; it is now:\n{now}");
+        }
     };
 }

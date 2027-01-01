@@ -1,0 +1,19 @@
+clap dev.gvaste.mini.reverb
+vst3 GvasteMiniReverb
+0 size Linear { min: 0.0, max: 100.0 }
+1 decay Log { min: 0.1, max: 20.0 }
+2 predelay Linear { min: 0.0, max: 250.0 }
+3 predelay_sync Toggle
+4 predelay_note Choice(["1/64", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4"])
+5 diffusion Linear { min: 0.0, max: 100.0 }
+6 low_cut Log { min: 20.0, max: 1000.0 }
+7 high_cut Log { min: 1000.0, max: 20000.0 }
+8 damping Linear { min: 0.0, max: 100.0 }
+9 width Linear { min: 0.0, max: 200.0 }
+10 mod_depth Linear { min: 0.0, max: 100.0 }
+11 mod_rate Log { min: 0.05, max: 5.0 }
+12 ducking Linear { min: 0.0, max: 100.0 }
+13 freeze Toggle
+14 mix Linear { min: 0.0, max: 100.0 }
+15 output Linear { min: -24.0, max: 12.0 }
+16 bypass Toggle

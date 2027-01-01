@@ -1,0 +1,17 @@
+clap dev.gvaste.mini.compressor
+vst3 GvasteMiniComp01
+0 threshold Linear { min: -60.0, max: 0.0 }
+1 ratio Log { min: 1.0, max: 20.0 }
+2 knee Linear { min: 0.0, max: 24.0 }
+3 attack Log { min: 0.05, max: 200.0 }
+4 release Log { min: 5.0, max: 2000.0 }
+5 auto_release Toggle
+6 makeup Linear { min: -12.0, max: 24.0 }
+7 auto_makeup Toggle
+8 detection Choice(["Peak", "RMS"])
+9 lookahead Linear { min: 0.0, max: 10.0 }
+10 sc_high_pass Log { min: 20.0, max: 500.0 }
+11 stereo_link Linear { min: 0.0, max: 100.0 }
+12 mix Linear { min: 0.0, max: 100.0 }
+13 output Linear { min: -24.0, max: 12.0 }
+14 bypass Toggle

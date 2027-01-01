@@ -1,0 +1,12 @@
+clap dev.gvaste.mini.saturation
+vst3 GvasteMiniSatur1
+0 drive Linear { min: 0.0, max: 36.0 }
+1 shape Choice(["Tape", "Tube", "Soft Clip", "Hard Clip", "Fold"])
+2 bias Linear { min: -100.0, max: 100.0 }
+3 auto_gain Toggle
+4 tone Linear { min: -100.0, max: 100.0 }
+5 low_cut Log { min: 20.0, max: 500.0 }
+6 oversampling Choice(["Off", "2×", "4×", "8×"])
+7 mix Linear { min: 0.0, max: 100.0 }
+8 output Linear { min: -24.0, max: 12.0 }
+9 bypass Toggle

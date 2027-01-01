@@ -1,0 +1,19 @@
+clap dev.gvaste.mini.delay
+vst3 GvasteMiniDelay1
+0 time_l Log { min: 1.0, max: 2000.0 }
+1 time_r Log { min: 1.0, max: 2000.0 }
+2 sync Toggle
+3 note_l Choice(["1/64", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/2D", "1 bar"])
+4 note_r Choice(["1/64", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/2D", "1 bar"])
+5 link Toggle
+6 feedback Linear { min: 0.0, max: 100.0 }
+7 mode Choice(["Normal", "Ping-pong", "Cross"])
+8 width Linear { min: 0.0, max: 100.0 }
+9 low_cut Log { min: 20.0, max: 2000.0 }
+10 high_cut Log { min: 500.0, max: 20000.0 }
+11 drive Linear { min: 0.0, max: 100.0 }
+12 modulation Linear { min: 0.0, max: 100.0 }
+13 ducking Linear { min: 0.0, max: 100.0 }
+14 mix Linear { min: 0.0, max: 100.0 }
+15 output Linear { min: -24.0, max: 12.0 }
+16 bypass Toggle
